@@ -45,6 +45,12 @@ npx wrangler secret put SETUP_SECRET
 - Mutating requests require the expected Origin. Configure `APP_ORIGIN` to the exact production origin when deploying.
 - Route the API through the same site origin (for example a Pages Function/service binding or a Worker route on the app hostname). Do not rely on third-party cookies across unrelated hostnames.
 
+### Client React — couche de transport préparée
+
+`src/services/cloudflareAuthService.ts` fournit maintenant un client TypeScript same-origin pour les routes de statut, connexion, session courante, déconnexion et initialisation. Il utilise le cookie HttpOnly géré par le Worker (`credentials: 'same-origin')) et ne copie jamais le jeton de session dans `localStorage` ou `sessionStorage`.
+
+Le secret d'initialisation est transmis uniquement dans l'en-tête de la requête initiale ; il n'est ni conservé ni inclus dans les variables Vite. Le module reste volontairement non connecté aux écrans React : le stockage métier et les autorisations API ne sont pas encore migrés, donc activer maintenant cette connexion pourrait laisser l'application afficher des données locales comme si elles étaient centralisées.
+
 **Important:** these routes are a backend foundation, not yet wired to the React login screens. The rest of the app still reads and writes business data through localStorage. Do not deploy this as a completed multi-user production app or create live user accounts until the remaining API authorization and data migration phases are complete.
 
 ## API de gestion des utilisateurs (première étape)
