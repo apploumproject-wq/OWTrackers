@@ -45,8 +45,9 @@ Le module `src/services/localMigrationBackup.ts` fournit maintenant une base d'e
 - Conservation des hashes de mots de passe existants pour permettre une migration sans réinitialisation générale ; le fichier de sauvegarde est donc sensible et doit être protégé.
 - Validation du format et rejet des clés inconnues avant un futur import.
 - Téléchargement JSON local uniquement : aucune donnée n'est envoyée au serveur par ce module.
+- L'interface affiche le nombre de rubriques et d'enregistrements inclus dans le fichier.
 
-Ce module est une brique technique et n'est pas encore relié à un bouton dans l'interface. L'export réel devra être déclenché depuis l'espace administrateur, puis comparé à un inventaire avant tout import.
+L'export est disponible dans l'espace administrateur. Il reste à vérifier sur une copie réelle de données avant d'autoriser tout import.
 
 ## Étapes
 
@@ -78,6 +79,31 @@ Chaque domaine sera migré et testé avant de passer au suivant.
 - Tests simultanés avec plusieurs comptes et ordinateurs.
 - Bascule seulement après validation explicite des tests.
 
+## Préparation de l'import — règles établies
+
+L'inventaire du modèle TypeScript et de `storageService` confirme que l'export doit être traité par groupes, et non comme un tableau uniforme :
+
+- **Comptes** (`owtrackers_accounts_v2`) : collection spéciale. Les identifiants, rôles, statuts, matricules, relations d'équipe/superviseur et profils doivent être conservés. Les hashes SHA-256 salés historiques sont compatibles avec la vérification de migration du Worker, puis doivent être remplacés par PBKDF2 après une connexion valide.
+- **Collections métier avec identifiant** : équipes, sociétés, tâches, temps de référence, objectifs, critères qualité, contrôles qualité, demandes de correction, projets, formulaires, congés, sorties, plannings et journaux. L'import doit vérifier l'unicité des IDs dans chaque collection et conserver les champs non encore exploités par l'API.
+- **Collections indexées par utilisateur** (`owtrackers_shift_v2_*`, `owtrackers_activities_v3_*`) : la clé suffixée donne l'utilisateur propriétaire. Chaque référence utilisateur doit correspondre à un compte importé ou faire l'objet d'un rejet explicite.
+- **Objets de configuration** (`owtrackers_admin_config_v1`, `owtrackers_company_task_map_v1`, `owtrackers_planning_day_counts_v1`) : ne pas les aplatir arbitrairement. Les conserver comme documents JSON stables et vérifier leurs références aux sociétés, tâches et utilisateurs.
+- **Permissions superviseur et accès planning** : conserver d'abord les valeurs exactes, puis les convertir vers les tables dédiées D1 avec un contrôle d'équivalence. Une liste vide ou une configuration explicitement désactivée ne doit pas être remplacée silencieusement par les valeurs par défaut.
+
+### Contrôle particulier du premier administrateur
+
+Le Worker peut créer un administrateur initial avant l'import, alors que la sauvegarde locale contient déjà un compte administrateur principal. Il faut donc une étape de rapprochement explicite et idempotente : comparer les identifiants normalisés, vérifier qu'il n'existe qu'un seul administrateur principal, et définir une correspondance stable entre l'identifiant local et l'identifiant serveur. Aucun compte ne doit être écrasé, rétrogradé ou dupliqué automatiquement pour contourner l'index unique D1. Le hash du compte local ne doit jamais être exposé dans un rapport utilisateur ou un journal.
+
+### Séquence d'import exigée
+
+1. Lire et valider le fichier localement : version, taille, clés autorisées, types, IDs, doublons et relations.
+2. Afficher un rapport de prévisualisation avec les volumes, avertissements et rejets, sans écrire dans D1.
+3. Créer un lot d'import identifiable et idempotent côté serveur.
+4. Importer d'abord les comptes et les références, puis les collections métier par lots bornés.
+5. Contrôler les comptes, volumes et relations après écriture ; conserver un rapport final.
+6. Ne jamais supprimer le stockage local. Ne basculer le frontend vers l'API qu'après tests fonctionnels sur plusieurs comptes.
+
+Les endpoints d'import devront être réservés à l'administrateur, vérifier l'origine, borner la taille des requêtes et les lots, valider les noms de collections par liste blanche, et ne fournir aucune route de lecture globale à tous les utilisateurs connectés.
+
 ## Déploiement Cloudflare
 
 Le nom du compte Cloudflare, le nom de projet Pages, le nom de base D1 et les éventuels domaines seront configurés après vérification du compte destiné à OWTrackers. Ne pas réutiliser automatiquement les ressources d'un autre projet.
@@ -94,5 +120,8 @@ Les quotas gratuits doivent être vérifiés au moment du déploiement. Le coût
 - [x] Migration progressive des anciens hashes SHA-256 vers PBKDF2 après une connexion réussie (une fois les comptes importés).
 - [x] API d'administration pour lister, créer et mettre à jour les comptes ; import initial des comptes existants encore à réaliser.
 - [x] Vérification TypeScript du Worker et build frontend par GitHub Actions sur les derniers commits de la branche.
+- [ ] Validateur local complet et prévisualisation de migration (types, IDs, doublons, relations).
+- [ ] Import D1 par lots, idempotent et réservé à l'administrateur.
 - [ ] Tests automatisés dédiés aux règles d'accès, à l'authentification et aux migrations.
 - [ ] Migration des domaines métier.
+- [x] Export JSON local intégré à l'interface administrateur.
