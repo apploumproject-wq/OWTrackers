@@ -46,8 +46,10 @@ Le module `src/services/localMigrationBackup.ts` fournit maintenant une base d'e
 - Validation du format et rejet des clés inconnues avant un futur import.
 - Téléchargement JSON local uniquement : aucune donnée n'est envoyée au serveur par ce module.
 - L'interface affiche le nombre de rubriques et d'enregistrements inclus dans le fichier.
+- Un écran de prévisualisation accepte une sauvegarde JSON locale (limite 50 Mo) et vérifie la version, les métadonnées, la liste blanche, les types de rubriques, les IDs en double, l'administrateur principal et plusieurs relations entre comptes, équipes, sociétés et tâches.
+- Les anomalies bloquantes et avertissements sont présentés séparément. La validation est strictement en lecture seule.
 
-L'export est disponible dans l'espace administrateur. Il reste à vérifier sur une copie réelle de données avant d'autoriser tout import.
+L'export et la prévisualisation sont disponibles dans l'espace administrateur. L'import vers D1 reste désactivé ; la prévisualisation doit encore être confrontée à une sauvegarde réelle et à des tests de cas limites.
 
 ## Étapes
 
@@ -120,7 +122,7 @@ Les quotas gratuits doivent être vérifiés au moment du déploiement. Le coût
 - [x] Migration progressive des anciens hashes SHA-256 vers PBKDF2 après une connexion réussie (une fois les comptes importés).
 - [x] API d'administration pour lister, créer et mettre à jour les comptes ; import initial des comptes existants encore à réaliser.
 - [x] Vérification TypeScript du Worker et build frontend par GitHub Actions sur les derniers commits de la branche.
-- [ ] Validateur local complet et prévisualisation de migration (types, IDs, doublons, relations).
+- [x] Première version du validateur local et de la prévisualisation (métadonnées, types, IDs, doublons, relations principales).
 - [ ] Import D1 par lots, idempotent et réservé à l'administrateur.
 - [ ] Tests automatisés dédiés aux règles d'accès, à l'authentification et aux migrations.
 - [ ] Migration des domaines métier.
