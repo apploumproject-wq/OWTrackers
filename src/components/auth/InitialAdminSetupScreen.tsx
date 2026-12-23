@@ -202,7 +202,7 @@ export function InitialAdminSetupScreen({ onInitialized }: InitialAdminSetupScre
                   id="init-confirm"
                   type={showConfirm ? 'text' : 'password'}
                   required
-                  minLength={8}
+                  minLength={12}
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
