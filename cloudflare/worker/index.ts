@@ -5,6 +5,7 @@ interface D1Statement {
 }
 interface D1DatabaseLike {
   prepare(query: string): D1Statement;
+  batch<T = unknown>(statements: D1Statement[]): Promise<T[]>;
 }
 export interface Env {
   DB: D1DatabaseLike;
@@ -302,6 +303,98 @@ export default {
             .bind(new Date().toISOString(), await sha256(token)).run();
         }
         return json({ ok: true }, 200, { "set-cookie": clearSessionCookie() });
+      }
+
+
+      // Effective permissions are calculated on the server; client-side role
+      // changes cannot grant access to protected API resources.
+      if (path.startsWith("/api/access/")) {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        const configurable = [
+          "manage:employees", "manage:schedules", "manage:quality",
+          "view:objectives_stats", "approve:outings", "export:reports",
+        ];
+        const base: Record<string, string[]> = {
+          employee: ["view:own_dashboard", "execute:treatments", "view:own_activities", "view:own_history", "view:own_stats", "view:own_profile"],
+          manager: ["view:own_profile", "view:management_dashboard", "manage:employees", "manage:teams", "view:projects", "manage:projects", "manage:schedules", "manage:leaves", "manage:quality", "view:objectives_stats", "export:reports", "approve:outings"],
+          admin: ["view:own_profile", "view:management_dashboard", "manage:employees", "manage:teams", "view:projects", "manage:projects", "manage:schedules", "manage:leaves", "manage:quality", "view:objectives_stats", "export:reports", "manage:settings_permissions", "approve:outings"],
+        };
+        const adminOnly = () => actor.role === "admin" ? null : json({ error: "forbidden" }, 403);
+
+        if (request.method === "GET" && path === "/api/access/me") {
+          let permissions = base[actor.role] ?? [];
+          if (actor.role === "supervisor") {
+            const rows = await env.DB.prepare(
+              "SELECT permission FROM supervisor_permissions WHERE enabled = 1 ORDER BY permission"
+            ).all<{ permission: string }>();
+            permissions = ["view:own_profile", "view:management_dashboard", "manage:leaves", "view:projects", ...(rows.results ?? []).map((row) => row.permission)];
+          }
+          const planning = await env.DB.prepare(
+            "SELECT enabled FROM planning_access WHERE user_id = ?"
+          ).bind(actor.id).first<{ enabled: number }>();
+          return json({ role: actor.role, permissions: [...new Set(permissions)], canAccessPlanning: actor.role === "admin" || planning?.enabled === 1 });
+        }
+
+        if (request.method === "GET" && path === "/api/access/supervisor-permissions") {
+          const denied = adminOnly();
+          if (denied) return denied;
+          const rows = await env.DB.prepare("SELECT permission, enabled FROM supervisor_permissions ORDER BY permission")
+            .all<{ permission: string; enabled: number }>();
+          return json({ allowedOptions: configurable, enabled: (rows.results ?? []).filter((row) => row.enabled === 1).map((row) => row.permission) });
+        }
+
+        if (request.method === "POST" && path === "/api/access/supervisor-permissions") {
+          const denied = adminOnly();
+          if (denied) return denied;
+          const body = await readJson(request);
+          if (!body || !Array.isArray(body.permissions) ||
+              body.permissions.some((p) => typeof p !== "string" || !configurable.includes(p)) ||
+              new Set(body.permissions).size !== body.permissions.length) return json({ error: "invalid_permissions" }, 400);
+          const enabled = body.permissions as string[];
+          const oldRows = await env.DB.prepare("SELECT permission FROM supervisor_permissions WHERE enabled = 1 ORDER BY permission").all<{ permission: string }>();
+          const before = (oldRows.results ?? []).map((row) => row.permission);
+          const now = new Date().toISOString();
+          const statements: D1Statement[] = [
+            env.DB.prepare("DELETE FROM supervisor_permissions"),
+            ...configurable.map((permission) => env.DB.prepare(
+              "INSERT INTO supervisor_permissions (permission, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?)"
+            ).bind(permission, enabled.includes(permission) ? 1 : 0, now, actor.id)),
+            env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+              .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.supervisor_permissions.update", "permission_set", "supervisor", JSON.stringify(before), JSON.stringify(enabled), now),
+          ];
+          await env.DB.batch(statements);
+          return json({ ok: true, enabled });
+        }
+
+        if (request.method === "GET" && path === "/api/access/planning") {
+          const denied = adminOnly();
+          if (denied) return denied;
+          const rows = await env.DB.prepare(
+            "SELECT u.id, u.full_name AS fullName, u.role, COALESCE(p.enabled, 0) AS enabled FROM users u LEFT JOIN planning_access p ON p.user_id = u.id WHERE u.account_status = 'actif' ORDER BY u.full_name COLLATE NOCASE"
+          ).all<{ id: string; fullName: string; role: string; enabled: number }>();
+          return json({ users: rows.results ?? [] });
+        }
+
+        if (request.method === "POST" && path === "/api/access/planning") {
+          const denied = adminOnly();
+          if (denied) return denied;
+          const body = await readJson(request);
+          const userId = typeof body?.userId === "string" ? body.userId : "";
+          if (!userId || typeof body?.enabled !== "boolean") return json({ error: "invalid_request" }, 400);
+          const target = await env.DB.prepare("SELECT id, account_status FROM users WHERE id = ?").bind(userId)
+            .first<{ id: string; account_status: string }>();
+          if (!target || target.account_status !== "actif") return json({ error: "user_not_found" }, 404);
+          const old = await env.DB.prepare("SELECT enabled FROM planning_access WHERE user_id = ?").bind(userId).first<{ enabled: number }>();
+          const now = new Date().toISOString();
+          await env.DB.batch([
+            env.DB.prepare("INSERT INTO planning_access (user_id, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
+              .bind(userId, body.enabled ? 1 : 0, now, actor.id),
+            env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+              .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.planning.update", "user", userId, JSON.stringify({ enabled: old?.enabled === 1 }), JSON.stringify({ enabled: body.enabled }), now),
+          ]);
+          return json({ ok: true, userId, enabled: body.enabled });
+        }
       }
 
       return json({ error: "not_found" }, 404);
