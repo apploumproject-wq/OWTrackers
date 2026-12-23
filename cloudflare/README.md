@@ -46,3 +46,15 @@ npx wrangler secret put SETUP_SECRET
 - Route the API through the same site origin (for example a Pages Function/service binding or a Worker route on the app hostname). Do not rely on third-party cookies across unrelated hostnames.
 
 **Important:** these routes are a backend foundation, not yet wired to the React login screens. The rest of the app still reads and writes business data through localStorage. Do not deploy this as a completed multi-user production app or create live user accounts until the remaining API authorization and data migration phases are complete.
+
+## API de permissions (préparation)
+
+Toutes ces routes utilisent la session HttpOnly OWTrackers et vérifient l'origine de la requête. Les changements de configuration sont réservés au rôle `admin`.
+
+- `GET /api/access/me` : renvoie les permissions effectives du compte connecté et son accès au planning.
+- `GET /api/access/supervisor-permissions` : renvoie les options configurables et celles activées (admin uniquement).
+- `POST /api/access/supervisor-permissions` : remplace la liste des permissions configurables des superviseurs. Corps JSON : `{"permissions":["manage:quality"]}` (admin uniquement).
+- `GET /api/access/planning` : liste les comptes actifs et leur accès au planning (admin uniquement).
+- `POST /api/access/planning` : modifie l'accès d'un compte. Corps JSON : `{"userId":"...","enabled":true}` (admin uniquement).
+
+Les écritures de permissions et d'accès planning sont regroupées avec leur entrée d'audit dans un batch D1. Les permissions de base des rôles sont calculées côté Worker ; les permissions configurables du superviseur sont limitées à la liste autorisée par le code. Ces routes ne remplacent pas encore les contrôles d'accès des opérations métier, qui devront être ajoutés à chaque domaine avant la bascule.
