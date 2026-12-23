@@ -245,7 +245,7 @@ function validateMigrationEnvelope(value: unknown): { keyCount: number; recordCo
       else ids.add(id);
     });
   }
-  const recordCount = Object.values(entries).reduce((sum, item) => sum + migrationRecordCount(item), 0);
+  const recordCount = Object.values(entries).reduce<number>((sum, item) => sum + migrationRecordCount(item), 0);
   if (summary.recordCount !== recordCount) errors.push("SUMMARY_RECORD_COUNT_MISMATCH");
   return { keyCount: keys.length, recordCount, accountCount: accounts.length, primaryAdminCount, errors };
 }
