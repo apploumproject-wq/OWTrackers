@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, Save, Search, ShieldAlert } from 'lucide-react';
+import { CalendarDays, Download, Save, Search, ShieldAlert } from 'lucide-react';
 import {
   AuditLogEntry,
   GlobalAdminConfig,
@@ -13,9 +13,11 @@ import {
   ROLE_LABELS,
 } from '../../core/permissions';
 import { formatDateTimeFr } from '../../utils/formatters';
+import { downloadLocalMigrationBackup } from '../../services/localMigrationBackup';
 import { SectionHeader, ThemeSelectorControl } from '../ui/DataPrimitives';
 
 interface SettingsAuditViewProps {
+  isAdmin: boolean;
   adminConfig: GlobalAdminConfig;
   supervisorPermissions: Permission[];
   employees: ManagedEmployee[];
@@ -29,6 +31,7 @@ interface SettingsAuditViewProps {
 }
 
 export function SettingsAuditView({
+  isAdmin,
   adminConfig,
   supervisorPermissions,
   employees,
@@ -78,6 +81,18 @@ export function SettingsAuditView({
     setSavedBanner('Paramètres enregistrés.');
   };
 
+  const handleDownloadBackup = () => {
+    setErrorBanner(null);
+    try {
+      const backup = downloadLocalMigrationBackup();
+      setSavedBanner(
+        `Sauvegarde créée : ${backup.summary.keyCount} rubriques, ${backup.summary.recordCount} enregistrements. Fichier à conserver en lieu sûr.`
+      );
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Impossible de créer la sauvegarde locale.');
+    }
+  };
+
   const handleSaveSupPerms = () => {
     onSaveSupervisorPermissions(draftSupPerms);
     setSavedBanner('Permissions superviseur enregistrées.');
@@ -112,6 +127,32 @@ export function SettingsAuditView({
           <ThemeSelectorControl theme={theme} onChangeTheme={onChangeTheme} />
         </div>
       </section>
+
+      {isAdmin && (
+        <section className="bg-white dark:bg-[#292631] border border-slate-200 dark:border-[#393342] rounded-lg p-5 space-y-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              Sauvegarde avant migration Cloudflare
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-[#C8C2D0] mt-1">
+              Crée un fichier JSON sur cet appareil. Aucune donnée n’est envoyée en ligne et les données locales ne sont ni supprimées ni modifiées.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              Le fichier contient des données internes et des empreintes de mots de passe. Conservez-le dans un emplacement sécurisé.
+            </p>
+            <button
+              type="button"
+              onClick={handleDownloadBackup}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#A83CE2] hover:bg-[#7624A8] text-white text-xs font-semibold rounded-lg cursor-pointer shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Télécharger la sauvegarde</span>
+            </button>
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <form
