@@ -36,6 +36,18 @@ Aucun secret, mot de passe ou clé privée ne doit être intégré au frontend o
 9. Les activités de présence et de traitement doivent être écrites de façon cohérente et résistante aux doubles soumissions.
 10. Garder la possibilité de revenir à la version actuelle tant que la migration n'est pas validée.
 
+## Sauvegarde locale — première brique
+
+Le module `src/services/localMigrationBackup.ts` fournit maintenant une base d'export local :
+
+- Liste blanche explicite des clés métier OWTrackers, y compris les clés par utilisateur pour les états de présence et les activités.
+- Exclusion de la session active et des préférences de thème propres au navigateur.
+- Conservation des hashes de mots de passe existants pour permettre une migration sans réinitialisation générale ; le fichier de sauvegarde est donc sensible et doit être protégé.
+- Validation du format et rejet des clés inconnues avant un futur import.
+- Téléchargement JSON local uniquement : aucune donnée n'est envoyée au serveur par ce module.
+
+Ce module est une brique technique et n'est pas encore relié à un bouton dans l'interface. L'export réel devra être déclenché depuis l'espace administrateur, puis comparé à un inventaire avant tout import.
+
 ## Étapes
 
 ### Phase 1 — Fondation (branche actuelle)
@@ -80,6 +92,7 @@ Les quotas gratuits doivent être vérifiés au moment du déploiement. Le coût
 - [x] Worker API initial et routes de santé.
 - [x] Authentification serveur de base : initialisation protégée, login, session HttpOnly, logout, limitation des tentatives.
 - [x] Migration progressive des anciens hashes SHA-256 vers PBKDF2 après une connexion réussie (une fois les comptes importés).
-- [ ] API d'administration pour importer et gérer les comptes existants.
-- [ ] Tests automatisés et build validé par GitHub Actions.
+- [x] API d'administration pour lister, créer et mettre à jour les comptes ; import initial des comptes existants encore à réaliser.
+- [x] Vérification TypeScript du Worker et build frontend par GitHub Actions sur les derniers commits de la branche.
+- [ ] Tests automatisés dédiés aux règles d'accès, à l'authentification et aux migrations.
 - [ ] Migration des domaines métier.
