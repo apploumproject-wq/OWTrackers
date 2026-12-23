@@ -37,8 +37,8 @@ export function InitialAdminSetupScreen({ onInitialized }: InitialAdminSetupScre
       setError('Veuillez saisir une adresse e-mail professionnelle valide.');
       return;
     }
-    if (password.length < 8) {
-      setError('Le mot de passe doit contenir au moins 8 caractères.');
+    if (password.length < 12) {
+      setError('Le mot de passe doit contenir au moins 12 caractères.');
       return;
     }
     if (password !== confirmPassword) {
@@ -164,7 +164,7 @@ export function InitialAdminSetupScreen({ onInitialized }: InitialAdminSetupScre
                 htmlFor="init-password"
                 className="block text-xs font-medium text-slate-700 dark:text-[#C8C2D0] mb-1.5"
               >
-                Mot de passe (8 caractères minimum){' '}
+                Mot de passe (12 caractères minimum){' '}
                 <span className="text-red-600 dark:text-red-400">*</span>
               </label>
               <div className="relative">
@@ -172,7 +172,7 @@ export function InitialAdminSetupScreen({ onInitialized }: InitialAdminSetupScre
                   id="init-password"
                   type={showPassword ? 'text' : 'password'}
                   required
-                  minLength={8}
+                  minLength={12}
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -228,7 +228,7 @@ export function InitialAdminSetupScreen({ onInitialized }: InitialAdminSetupScre
             <div className="flex items-start gap-2 text-[11px] text-slate-500 dark:text-[#C8C2D0] bg-slate-50 dark:bg-[#211E27] border border-slate-200 dark:border-[#393342] rounded-lg px-3.5 py-2.5">
               <Lock className="w-3.5 h-3.5 text-[#7624A8] dark:text-[#D896FF] shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                Après validation, cet écran d’initialisation sera définitivement désactivé. En production, la création et le hachage sont sécurisés côté serveur avec PostgreSQL.
+                Après validation, cet écran d’initialisation sera définitivement désactivé. En production, la création et le hachage sont sécurisés côté serveur avec Cloudflare.
               </span>
             </div>
 
