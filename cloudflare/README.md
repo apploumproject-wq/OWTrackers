@@ -47,6 +47,17 @@ npx wrangler secret put SETUP_SECRET
 
 **Important:** these routes are a backend foundation, not yet wired to the React login screens. The rest of the app still reads and writes business data through localStorage. Do not deploy this as a completed multi-user production app or create live user accounts until the remaining API authorization and data migration phases are complete.
 
+## API de gestion des utilisateurs (première étape)
+
+Ces routes sont réservées à un compte administrateur authentifié :
+
+- `GET /api/users` : liste les utilisateurs actifs, désactivés et archivés avec leurs champs de profil. Les empreintes de mot de passe ne sont jamais renvoyées.
+- `POST /api/users` : crée un compte. Champs principaux : `username`, `fullName`, `role`, `password`; `matricule`, `email` et `profile` sont facultatifs. Les rôles autorisés sont strictement `admin`, `manager`, `supervisor` et `employee`. Le mot de passe doit contenir au moins 12 caractères.
+
+La création du compte et son entrée d'audit sont écrites ensemble dans D1. Les identifiants sont contrôlés de manière croisée entre nom d'utilisateur, matricule et e-mail afin d'éviter toute ambiguïté à la connexion.
+
+**Limite actuelle :** les routes de modification, désactivation/réactivation, archivage et réinitialisation du mot de passe ne sont pas encore implémentées. La gestion locale React n'est pas encore reliée à cette API. Ne pas considérer cette étape comme une bascule de production.
+
 ## API de permissions (préparation)
 
 Toutes ces routes utilisent la session HttpOnly OWTrackers et vérifient l'origine de la requête. Les changements de configuration sont réservés au rôle `admin`.
