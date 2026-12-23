@@ -307,6 +307,94 @@ export default {
       }
 
 
+      // User administration is server-side and restricted to administrators.
+      // Password hashes are never included in user API responses.
+      if (path === "/api/users") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+
+        if (request.method === "GET") {
+          const rows = await env.DB.prepare(
+            "SELECT id, username, matricule, email, full_name AS fullName, role, account_status AS accountStatus, is_primary_admin AS isPrimaryAdmin, profile_json AS profileJson, created_at AS createdAt, updated_at AS updatedAt FROM users ORDER BY full_name COLLATE NOCASE"
+          ).all<Record<string, unknown>>();
+          const users = (rows.results ?? []).map((row) => {
+            let profile: Record<string, unknown> = {};
+            try { profile = JSON.parse(String(row.profileJson ?? "{}")) as Record<string, unknown>; } catch { /* ignore malformed profile */ }
+            delete row.profileJson;
+            return { ...profile, ...row, isPrimaryAdmin: row.isPrimaryAdmin === 1 };
+          });
+          return json({ users });
+        }
+
+        if (request.method === "POST") {
+          const body = await readJson(request);
+          if (!body) return json({ error: "invalid_json" }, 400);
+          const username = typeof body.username === "string" ? body.username.trim() : "";
+          const matricule = typeof body.matricule === "string" ? body.matricule.trim() : "";
+          const fullName = typeof body.fullName === "string" ? body.fullName.trim() : "";
+          const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+          const role = typeof body.role === "string" ? body.role : "";
+          const password = typeof body.password === "string" ? body.password : "";
+          const allowedRoles = ["admin", "manager", "supervisor", "employee"];
+          if (!validUsername(username)) return json({ error: "invalid_username" }, 400);
+          if (matricule && (matricule.length > 80 || /\\s/.test(matricule))) return json({ error: "invalid_matricule" }, 400);
+          if (fullName.length < 2 || fullName.length > 160) return json({ error: "invalid_full_name" }, 400);
+          if (email && (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
+          if (!allowedRoles.includes(role)) return json({ error: "invalid_role" }, 400);
+          if (password.length < 12 || password.length > 256) return json({ error: "password_too_short" }, 400);
+
+          const identifiers = [username.toLowerCase(), matricule.toLowerCase(), email].filter(Boolean);
+          const placeholders = identifiers.map(() => "?").join(", ");
+          const collisionSql = "SELECT id FROM users WHERE lower(COALESCE(username, '')) IN (" + placeholders + ") OR lower(COALESCE(matricule, '')) IN (" + placeholders + ") OR lower(COALESCE(email, '')) IN (" + placeholders + ") LIMIT 1";
+          const collision = await env.DB.prepare(collisionSql).bind(...identifiers, ...identifiers, ...identifiers).first<{ id: string }>();
+          if (collision) return json({ error: "identifier_already_used" }, 409);
+
+          const profileInput = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
+            ? body.profile as Record<string, unknown> : {};
+          const profile = {
+            jobTitle: typeof profileInput.jobTitle === "string" ? profileInput.jobTitle.slice(0, 120) : "",
+            hireDate: typeof profileInput.hireDate === "string" ? profileInput.hireDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
+            site: typeof profileInput.site === "string" ? profileInput.site.slice(0, 120) : "",
+            teamId: typeof profileInput.teamId === "string" ? profileInput.teamId.slice(0, 120) : "",
+            supervisorId: typeof profileInput.supervisorId === "string" ? profileInput.supervisorId.slice(0, 120) : "",
+            plannedStart: typeof profileInput.plannedStart === "string" ? profileInput.plannedStart.slice(0, 5) : "08:30",
+            plannedEnd: typeof profileInput.plannedEnd === "string" ? profileInput.plannedEnd.slice(0, 5) : "18:00",
+            restDays: Array.isArray(profileInput.restDays) ? profileInput.restDays.filter((day): day is string => typeof day === "string").slice(0, 7) : [],
+            status: "absent",
+            dossiersToday: 0,
+            presenceSecondsToday: 0,
+            productiveSecondsToday: 0,
+            pauseSecondsToday: 0,
+            ...(typeof profileInput.dailyTargetDossiers === "number" && Number.isFinite(profileInput.dailyTargetDossiers)
+              ? { dailyTargetDossiers: Math.max(0, Math.min(100000, Math.floor(profileInput.dailyTargetDossiers))) } : {}),
+          };
+          const userId = "usr_" + hex(crypto.getRandomValues(new Uint8Array(16)));
+          const now = new Date().toISOString();
+          const passwordHash = await hashPassword(password);
+          try {
+            await env.DB.batch([
+              env.DB.prepare(
+                "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', 0, ?, ?, ?, ?)"
+              ).bind(userId, username, username.toLowerCase(), matricule || null, matricule ? matricule.toLowerCase() : null,
+                email || null, email || null, fullName, role, passwordHash, JSON.stringify(profile), now, now),
+              env.DB.prepare(
+                "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) VALUES (?, ?, ?, 'user', ?, ?, ?)"
+              ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, "user.create", userId,
+                JSON.stringify({ username, matricule: matricule || null, email: email || null, fullName, role, accountStatus: "actif" }), now),
+            ]);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "";
+            if (/unique|constraint/i.test(message)) return json({ error: "identifier_already_used" }, 409);
+            throw error;
+          }
+          return json({ user: {
+            ...profile, id: userId, username, matricule: matricule || undefined,
+            email: email || undefined, fullName, role, accountStatus: "actif", isPrimaryAdmin: false,
+          } }, 201);
+        }
+      }
+
       // Effective permissions are calculated on the server; client-side role
       // changes cannot grant access to protected API resources.
       if (path.startsWith("/api/access/")) {
