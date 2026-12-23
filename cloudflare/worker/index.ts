@@ -78,7 +78,7 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
     const expected = base64ToBytes(parts[3]);
     const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
     const bits = new Uint8Array(await crypto.subtle.deriveBits(
-      { name: "PBKDF2", hash: "SHA-256", salt, iterations }, material, expected.length * 8
+      { name: "PBKDF2", hash: "SHA-256", salt: new Uint8Array(salt).buffer as ArrayBuffer, iterations }, material, expected.length * 8
     ));
     if (bits.length !== expected.length) return false;
     let difference = 0;
