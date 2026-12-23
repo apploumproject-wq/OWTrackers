@@ -433,10 +433,52 @@ export default {
         try { oldProfile = JSON.parse(target.profile_json) as Record<string, unknown>; } catch { /* ignore malformed profile */ }
         const profilePatch = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
           ? body.profile as Record<string, unknown> : {};
-        const profile = { ...oldProfile, ...profilePatch };
-        for (const key of Object.keys(profile)) {
-          const value = profile[key];
-          if (typeof value === "string" && value.length > 500) return json({ error: "profile_field_too_long" }, 400);
+        const allowedProfileKeys = [
+          "jobTitle", "hireDate", "site", "teamId", "supervisorId",
+          "plannedStart", "plannedEnd", "restDays", "dailyTargetDossiers",
+          "status", "dossiersToday", "presenceSecondsToday",
+          "productiveSecondsToday", "pauseSecondsToday",
+        ];
+        if (Object.keys(profilePatch).some((key) => !allowedProfileKeys.includes(key))) {
+          return json({ error: "invalid_profile_field" }, 400);
+        }
+        const profile: Record<string, unknown> = {};
+        for (const key of allowedProfileKeys) {
+          const value = Object.prototype.hasOwnProperty.call(profilePatch, key) ? profilePatch[key] : oldProfile[key];
+          if (value === undefined) continue;
+          if (["jobTitle", "site", "teamId", "supervisorId", "hireDate", "plannedStart", "plannedEnd"].includes(key)) {
+            if (typeof value !== "string" || value.length > (key === "jobTitle" || key === "site" ? 120 : 80)) {
+              return json({ error: "invalid_profile_field" }, 400);
+            }
+            if ((key === "plannedStart" || key === "plannedEnd") && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(value)) {
+              return json({ error: "invalid_schedule_time" }, 400);
+            }
+            if (key === "hireDate" && value && !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+              return json({ error: "invalid_hire_date" }, 400);
+            }
+            profile[key] = value;
+          } else if (key === "restDays") {
+            const days = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+            if (!Array.isArray(value) || value.length > 7 || value.some((day) => typeof day !== "string" || !days.includes(day)) || new Set(value).size !== value.length) {
+              return json({ error: "invalid_rest_days" }, 400);
+            }
+            profile[key] = value;
+          } else if (key === "status") {
+            if (!["present", "in_treatment", "paused", "in_outing", "absent"].includes(String(value))) {
+              return json({ error: "invalid_service_status" }, 400);
+            }
+            profile[key] = value;
+          } else if (key === "dailyTargetDossiers") {
+            if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100000) {
+              return json({ error: "invalid_daily_target" }, 400);
+            }
+            profile[key] = Math.floor(value);
+          } else {
+            if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 2147483647) {
+              return json({ error: "invalid_profile_counter" }, 400);
+            }
+            profile[key] = Math.floor(value);
+          }
         }
         const now = new Date().toISOString();
         const passwordHash = password ? await hashPassword(password) : target.password_hash;
@@ -485,13 +527,16 @@ export default {
           let permissions = base[actor.role] ?? [];
           if (actor.role === "supervisor") {
             const rows = await env.DB.prepare(
-              "SELECT permission FROM supervisor_permissions WHERE enabled = 1 ORDER BY permission"
-            ).all<{ permission: string }>();
+              "SELECT permission, enabled FROM supervisor_permissions ORDER BY permission"
+            ).all<{ permission: string; enabled: number }>();
             const configured = rows.results ?? [];
-            // Match BASE_ROLE_PERMISSIONS.supervisor until an administrator has
-            // explicitly saved the configurable permission set.
+            // An empty table means defaults; a saved all-disabled configuration
+            // is intentionally distinct and must remain empty.
             const defaults = ["manage:employees", "manage:schedules", "manage:quality", "view:objectives_stats", "approve:outings"];
-            permissions = ["view:own_profile", "view:management_dashboard", "manage:leaves", "view:projects", ...(configured.length ? configured.map((row) => row.permission) : defaults)];
+            const selected = configured.length
+              ? configured.filter((row) => row.enabled === 1).map((row) => row.permission)
+              : defaults;
+            permissions = ["view:own_profile", "view:management_dashboard", "manage:leaves", "view:projects", ...selected];
           }
           const planning = await env.DB.prepare(
             "SELECT enabled FROM planning_access WHERE user_id = ?"
