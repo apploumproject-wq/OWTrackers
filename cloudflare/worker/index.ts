@@ -397,10 +397,29 @@ export default {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
         if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (!(request.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) {
+          return json({ error: "content_type_must_be_json" }, 415);
+        }
         const declaredLength = Number(request.headers.get("content-length") ?? "0");
         if (declaredLength > 50 * 1024 * 1024) return json({ error: "backup_too_large" }, 413);
-        const raw = await request.text();
-        if (new TextEncoder().encode(raw).byteLength > 50 * 1024 * 1024) return json({ error: "backup_too_large" }, 413);
+        const reader = request.body?.getReader();
+        if (!reader) return json({ error: "empty_request_body" }, 400);
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+        while (true) {
+          const part = await reader.read();
+          if (part.done) break;
+          totalBytes += part.value.byteLength;
+          if (totalBytes > 50 * 1024 * 1024) {
+            await reader.cancel();
+            return json({ error: "backup_too_large" }, 413);
+          }
+          chunks.push(part.value);
+        }
+        const joined = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) { joined.set(chunk, offset); offset += chunk.byteLength; }
+        const raw = new TextDecoder("utf-8", { fatal: true }).decode(joined);
         let backup: unknown;
         try { backup = JSON.parse(raw) as unknown; } catch { return json({ error: "invalid_json" }, 400); }
         const report = validateMigrationEnvelope(backup);
