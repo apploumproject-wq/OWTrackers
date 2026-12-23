@@ -1,43 +1,271 @@
-interface D1DatabaseLike {
-  prepare(query: string): {
-    first<T = Record<string, unknown>>(): Promise<T | null>;
-  };
+interface D1Statement {
+  bind(...values: unknown[]): D1Statement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  run(): Promise<{ success: boolean; meta?: { changes?: number } }>;
 }
-
+interface D1DatabaseLike {
+  prepare(query: string): D1Statement;
+}
 export interface Env {
   DB: D1DatabaseLike;
   APP_ORIGIN?: string;
+  SESSION_TTL_HOURS?: string;
 }
 
+type UserRow = {
+  id: string;
+  username: string | null;
+  username_normalized: string | null;
+  matricule: string | null;
+  matricule_normalized: string | null;
+  email: string | null;
+  email_normalized: string | null;
+  full_name: string;
+  role: string;
+  account_status: string;
+  is_primary_admin: number;
+  password_hash: string;
+  profile_json: string;
+};
+const COOKIE_NAME = "__Host-owtrackers_session";
+const PBKDF2_ITERATIONS = 310000;
+const encoder = new TextEncoder();
 const JSON_HEADERS = {
-  'content-type': 'application/json; charset=utf-8',
-  'cache-control': 'no-store',
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store, max-age=0",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
 };
 
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: JSON_HEADERS,
-  });
+function json(data: unknown, status = 200, extra: HeadersInit = {}): Response {
+  const headers = new Headers(JSON_HEADERS);
+  new Headers(extra).forEach((value, key) => headers.set(key, value));
+  return new Response(JSON.stringify(data), { status, headers });
+}
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function sha256(value: string): Promise<string> {
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value))));
+}
+async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITERATIONS },
+    material,
+    256
+  );
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${bytesToBase64(salt)}$${bytesToBase64(new Uint8Array(bits))}`;
+}
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const parts = stored.split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2") return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 1000000) return false;
+  try {
+    const salt = base64ToBytes(parts[2]);
+    const expected = base64ToBytes(parts[3]);
+    const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt, iterations }, material, expected.length * 8
+    ));
+    if (bits.length !== expected.length) return false;
+    let difference = 0;
+    for (let i = 0; i < bits.length; i++) difference |= bits[i] ^ expected[i];
+    return difference === 0;
+  } catch {
+    return false;
+  }
+}
+function cookieValue(request: Request, name: string): string | null {
+  const cookie = request.headers.get("cookie") ?? "";
+  for (const part of cookie.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() === name) return part.slice(index + 1).trim();
+  }
+  return null;
+}
+function sessionCookie(token: string, maxAge: number): string {
+  return `${COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+function clearSessionCookie(): string {
+  return `${COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+}
+function sameOrigin(request: Request, env: Env): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return request.method === "GET";
+  const expected = env.APP_ORIGIN || new URL(request.url).origin;
+  return origin === expected;
+}
+async function readJson(request: Request): Promise<Record<string, unknown> | null> {
+  if (!(request.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) return null;
+  try {
+    const value: unknown = await request.json();
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+function userResponse(user: UserRow): Record<string, unknown> {
+  let profile: Record<string, unknown> = {};
+  try { profile = JSON.parse(user.profile_json) as Record<string, unknown>; } catch { /* invalid profile is ignored */ }
+  return {
+    ...profile,
+    id: user.id,
+    username: user.username ?? undefined,
+    matricule: user.matricule ?? undefined,
+    fullName: user.full_name,
+    email: user.email ?? undefined,
+    role: user.role,
+    isPrimaryAdmin: user.is_primary_admin === 1,
+  };
+}
+async function currentUser(request: Request, env: Env): Promise<UserRow | null> {
+  const token = cookieValue(request, COOKIE_NAME);
+  if (!token || !/^[A-Za-z0-9_-]{40,60}$/.test(token)) return null;
+  const tokenHash = await sha256(token);
+  const row = await env.DB.prepare(
+    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+       AND u.account_status = 'actif' LIMIT 1`
+  ).bind(tokenHash, new Date().toISOString()).first<UserRow>();
+  return row;
+}
+function validUsername(value: string): boolean {
+  return value.length >= 2 && value.length <= 80 && !/\s/.test(value);
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-
-    if (request.method === 'GET' && url.pathname === '/api/health') {
-      return json({ ok: true, service: 'owtrackers-api' });
+    const path = url.pathname;
+    if (request.method === "GET" && path === "/api/health") {
+      return json({ ok: true, service: "owtrackers-api" });
     }
-
-    if (request.method === 'GET' && url.pathname === '/api/ready') {
+    if (request.method === "GET" && path === "/api/ready") {
       try {
-        await env.DB.prepare('SELECT 1 AS ready').first();
-        return json({ ok: true, database: 'connected' });
+        await env.DB.prepare("SELECT 1 AS ready").first();
+        return json({ ok: true, database: "connected" });
       } catch {
-        return json({ ok: false, database: 'unavailable' }, 503);
+        return json({ ok: false, database: "unavailable" }, 503);
       }
     }
+    if (!path.startsWith("/api/auth/")) return json({ error: "not_found" }, 404);
+    if (!["GET", "POST"].includes(request.method)) return json({ error: "method_not_allowed" }, 405);
+    if (!sameOrigin(request, env)) return json({ error: "origin_not_allowed" }, 403);
 
-    return json({ error: 'not_found' }, 404);
+    try {
+      if (request.method === "GET" && path === "/api/auth/status") {
+        const admin = await env.DB.prepare("SELECT id FROM users WHERE is_primary_admin = 1 LIMIT 1").first();
+        return json({ initialized: Boolean(admin) });
+      }
+
+      if (request.method === "POST" && path === "/api/auth/setup") {
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const username = typeof body.username === "string" ? body.username.trim() : "";
+        const fullName = typeof body.fullName === "string" ? body.fullName.trim() : "";
+        const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+        const password = typeof body.password === "string" ? body.password : "";
+        if (!validUsername(username)) return json({ error: "Identifiant invalide : 2 caractères minimum, sans espace." }, 400);
+        if (fullName.length < 2 || fullName.length > 160) return json({ error: "Nom complet invalide." }, 400);
+        if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return json({ error: "Adresse e-mail invalide." }, 400);
+        if (password.length < 12 || password.length > 256) return json({ error: "Le mot de passe doit contenir au moins 12 caractères." }, 400);
+        const passwordHash = await hashPassword(password);
+        const idBytes = crypto.getRandomValues(new Uint8Array(16));
+        const userId = `usr_${hex(idBytes)}`;
+        const now = new Date().toISOString();
+        const profile = {
+          jobTitle: "Administrateur principal", hireDate: now.slice(0, 10),
+          site: "Direction", teamId: "", supervisorId: "",
+          plannedStart: "08:30", plannedEnd: "18:00", restDays: ["Samedi", "Dimanche"],
+          status: "absent", dossiersToday: 0, presenceSecondsToday: 0,
+          productiveSecondsToday: 0, pauseSecondsToday: 0,
+        };
+        const inserted = await env.DB.prepare(
+          `INSERT INTO users (
+             id, username, username_normalized, email, email_normalized, full_name,
+             role, account_status, is_primary_admin, password_hash, profile_json
+           )
+           SELECT ?, ?, ?, ?, ?, ?, 'admin', 'actif', 1, ?, ?
+           WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_primary_admin = 1)`
+        ).bind(userId, username, username.toLowerCase(), email || null, email || null, fullName, passwordHash, JSON.stringify(profile)).run();
+        if (!inserted.success || (inserted.meta?.changes ?? 0) !== 1) {
+          return json({ error: "L’initialisation est déjà effectuée." }, 409);
+        }
+        const token = bytesToBase64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+        const ttl = 12 * 60 * 60;
+        const expires = new Date(Date.now() + ttl * 1000).toISOString();
+        await env.DB.prepare(
+          "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)"
+        ).bind(await sha256(token), userId, now, expires, now).run();
+        return json({ user: { ...profile, id: userId, username, fullName, email: email || undefined, role: "admin", isPrimaryAdmin: true } }, 201, { "set-cookie": sessionCookie(token, ttl) });
+      }
+
+      if (request.method === "POST" && path === "/api/auth/login") {
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const identifier = typeof body.identifier === "string" ? body.identifier.trim().toLowerCase() : "";
+        const password = typeof body.password === "string" ? body.password : "";
+        if (!identifier || identifier.length > 254 || !password || password.length > 256) return json({ error: "Identifiant ou mot de passe incorrect." }, 400);
+        const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+        const attemptKey = await sha256(`${identifier}| ${ip}`);
+        await env.DB.prepare("DELETE FROM login_attempts WHERE attempted_at < ?").bind(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()).run();
+        const attempts = await env.DB.prepare(
+          "SELECT COUNT(*) AS total FROM login_attempts WHERE attempt_key = ? AND attempted_at > ?"
+        ).bind(attemptKey, new Date(Date.now() - 15 * 60 * 1000).toISOString()).first<{ total: number }>();
+        if ((attempts?.total ?? 0) >= 10) return json({ error: "Trop de tentatives. Réessayez dans 15 minutes." }, 429);
+        const account = await env.DB.prepare(
+          `SELECT * FROM users WHERE username_normalized = ?
+             OR matricule_normalized = ? OR email_normalized = ? LIMIT 1`
+        ).bind(identifier, identifier, identifier).first<UserRow>();
+        const valid = account ? await verifyPassword(password, account.password_hash) : false;
+        if (!account || !valid) {
+          await env.DB.prepare("INSERT INTO login_attempts (attempt_key) VALUES (?)").bind(attemptKey).run();
+          return json({ error: "Identifiant ou mot de passe incorrect." }, 401);
+        }
+        if (account.account_status !== "actif") {
+          return json({ error: account.account_status === "archive" ? "Ce compte est archivé. Contactez un administrateur." : "Ce compte est désactivé. Contactez un administrateur." }, 403);
+        }
+        await env.DB.prepare("DELETE FROM login_attempts WHERE attempt_key = ?").bind(attemptKey).run();
+        const token = bytesToBase64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+        const ttlHours = Math.min(24, Math.max(1, Number(env.SESSION_TTL_HOURS ?? 12) || 12));
+        const ttl = ttlHours * 60 * 60;
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)"
+        ).bind(await sha256(token), account.id, now, new Date(Date.now() + ttl * 1000).toISOString(), now).run();
+        return json({ user: userResponse(account) }, 200, { "set-cookie": sessionCookie(token, ttl) });
+      }
+
+      if (request.method === "GET" && path === "/api/auth/me") {
+        const user = await currentUser(request, env);
+        return user ? json({ user: userResponse(user) }) : json({ user: null }, 401);
+      }
+
+      if (request.method === "POST" && path === "/api/auth/logout") {
+        const token = cookieValue(request, COOKIE_NAME);
+        if (token) {
+          await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL")
+            .bind(new Date().toISOString(), await sha256(token)).run();
+        }
+        return json({ ok: true }, 200, { "set-cookie": clearSessionCookie() });
+      }
+
+      return json({ error: "not_found" }, 404);
+    } catch {
+      return json({ error: "internal_error" }, 500);
+    }
   },
 };
