@@ -340,7 +340,7 @@ export default {
           if (!validUsername(username)) return json({ error: "invalid_username" }, 400);
           if (matricule && (matricule.length > 80 || /\s/.test(matricule))) return json({ error: "invalid_matricule" }, 400);
           if (fullName.length < 2 || fullName.length > 160) return json({ error: "invalid_full_name" }, 400);
-          if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
+          if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
           if (!allowedRoles.includes(role)) return json({ error: "invalid_role" }, 400);
           if (password.length < 12 || password.length > 256) return json({ error: "password_too_short" }, 400);
 
@@ -415,7 +415,7 @@ export default {
         if (!validUsername(username)) return json({ error: "invalid_username" }, 400);
         if (matricule && (matricule.length > 80 || /\s/.test(matricule))) return json({ error: "invalid_matricule" }, 400);
         if (fullName.length < 2 || fullName.length > 160) return json({ error: "invalid_full_name" }, 400);
-        if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
+        if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
         if (!["admin", "manager", "supervisor", "employee"].includes(role)) return json({ error: "invalid_role" }, 400);
         if (!["actif", "desactive", "archive"].includes(accountStatus)) return json({ error: "invalid_account_status" }, 400);
         if (password && (password.length < 12 || password.length > 256)) return json({ error: "password_too_short" }, 400);
