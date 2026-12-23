@@ -113,6 +113,9 @@ export function createLocalMigrationBackup(): LocalMigrationBackupV1 {
  * rather than silently accepted or written to browser storage.
  */
 export function parseLocalMigrationBackup(raw: string): LocalMigrationBackupV1 {
+  if (new TextEncoder().encode(raw).length > 50 * 1024 * 1024) {
+    throw new Error("Fichier trop volumineux : la limite de validation est de 50 Mo.");
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;
@@ -137,6 +140,20 @@ export function parseLocalMigrationBackup(raw: string): LocalMigrationBackupV1 {
   }
 
   const entries = candidate.entries as Record<string, unknown>;
+  if (typeof candidate.createdAt !== "string" || Number.isNaN(Date.parse(candidate.createdAt))) {
+    throw new Error("Date de création de la sauvegarde invalide.");
+  }
+  if (typeof candidate.sourceOrigin !== "string" || candidate.sourceOrigin.length > 500) {
+    throw new Error("Origine de la sauvegarde invalide.");
+  }
+  if (!candidate.summary || typeof candidate.summary !== "object" || Array.isArray(candidate.summary)) {
+    throw new Error("Résumé de sauvegarde absent ou invalide.");
+  }
+  const summary = candidate.summary as Record<string, unknown>;
+  if (typeof summary.keyCount !== "number" || typeof summary.recordCount !== "number" || typeof summary.jsonBytes !== "number" ||
+      summary.keyCount !== Object.keys(entries).length || summary.keyCount < 0 || summary.recordCount < 0 || summary.jsonBytes < 0) {
+    throw new Error("Les compteurs du résumé ne correspondent pas au contenu de la sauvegarde.");
+  }
   const unknownKeys = Object.keys(entries).filter((key) => !isAllowedDataKey(key));
   if (unknownKeys.length > 0) {
     throw new Error(`Clés non autorisées dans la sauvegarde : ${unknownKeys.join(", ")}`);
@@ -217,6 +234,12 @@ export function validateLocalMigrationBackup(
 ): LocalMigrationValidationReport {
   const issues: MigrationValidationIssue[] = [];
   const entries = backup.entries;
+  if (!backup.createdAt || Number.isNaN(Date.parse(backup.createdAt))) {
+    addIssue(issues, "error", "INVALID_CREATED_AT", "La date de création de la sauvegarde est invalide.");
+  }
+  if (!backup.sourceOrigin || backup.sourceOrigin.length > 500) {
+    addIssue(issues, "warning", "INVALID_SOURCE_ORIGIN", "L'origine de la sauvegarde est absente ou inhabituelle.");
+  }
   const accountValue = entries["owtrackers_accounts_v2"];
   const accounts = Array.isArray(accountValue) ? accountValue : [];
   const accountIds = new Set<string>();
