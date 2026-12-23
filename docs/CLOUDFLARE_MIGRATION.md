@@ -51,6 +51,12 @@ Le module `src/services/localMigrationBackup.ts` fournit maintenant une base d'e
 
 L'export et la prévisualisation sont disponibles dans l'espace administrateur. L'import vers D1 reste désactivé ; la prévisualisation doit encore être confrontée à une sauvegarde réelle et à des tests de cas limites.
 
+## Prévalidation côté Worker
+
+Le Worker expose `POST /api/migration/preview`, réservé à une session administrateur et à une requête JSON de même origine. Le corps est limité à 50 Mio et les clés de sauvegarde sont contrôlées par liste blanche. Le serveur vérifie les types des principales rubriques, les identifiants des collections, le nombre d'administrateurs principaux et la cohérence du compteur d'enregistrements. Il retourne une empreinte SHA-256 de la sauvegarde pour identifier exactement le fichier contrôlé.
+
+Cette route est strictement en lecture seule : elle ne crée aucune ligne D1, ne modifie aucun compte et ne journalise aucune empreinte de mot de passe. Elle ne remplace pas encore la prévalidation locale et ne constitue pas une autorisation d'import. L'import restera désactivé jusqu'à la mise en place de la réconciliation des comptes, de la reprise idempotente des lots et des contrôles de relations complets côté serveur.
+
 ## Étapes
 
 ### Phase 1 — Fondation (branche actuelle)
