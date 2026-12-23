@@ -161,8 +161,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
             </p>
             <p className="text-xs text-slate-600 dark:text-[#C8C2D0] leading-relaxed">
               Communiquez votre <strong className="text-slate-900 dark:text-white">identifiant ou matricule</strong> à un{' '}
-              <strong className="text-slate-900 dark:text-white">Administrateur</strong> ou à un{' '}
-              <strong className="text-slate-900 dark:text-white">Manager</strong> autorisé pour définir un nouveau mot de passe depuis le module Utilisateurs. La récupération autonome par e-mail n’est pas encore disponible.
+              <strong className="text-slate-900 dark:text-white">Administrateur</strong> autorisé pour définir un nouveau mot de passe depuis le module Utilisateurs. La récupération autonome par e-mail n’est pas encore disponible.
             </p>
             <div className="flex justify-end pt-1">
               <button
