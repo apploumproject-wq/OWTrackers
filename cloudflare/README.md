@@ -53,10 +53,11 @@ Ces routes sont réservées à un compte administrateur authentifié :
 
 - `GET /api/users` : liste les utilisateurs actifs, désactivés et archivés avec leurs champs de profil. Les empreintes de mot de passe ne sont jamais renvoyées.
 - `POST /api/users` : crée un compte. Champs principaux : `username`, `fullName`, `role`, `password`; `matricule`, `email` et `profile` sont facultatifs. Les rôles autorisés sont strictement `admin`, `manager`, `supervisor` et `employee`. Le mot de passe doit contenir au moins 12 caractères.
+- `POST /api/users/update` : modifie un compte existant à partir de `userId`, avec les champs facultatifs `username`, `matricule`, `email`, `fullName`, `role`, `accountStatus`, `password` et `profile`. Les états autorisés sont `actif`, `desactive` et `archive`. Le compte administrateur principal ne peut être ni rétrogradé ni désactivé/archivé. Un changement de mot de passe ou la désactivation/archivage révoque toutes les sessions existantes.
 
 La création du compte et son entrée d'audit sont écrites ensemble dans D1. Les identifiants sont contrôlés de manière croisée entre nom d'utilisateur, matricule et e-mail afin d'éviter toute ambiguïté à la connexion.
 
-**Limite actuelle :** les routes de modification, désactivation/réactivation, archivage et réinitialisation du mot de passe ne sont pas encore implémentées. La gestion locale React n'est pas encore reliée à cette API. Ne pas considérer cette étape comme une bascule de production.
+**Limite actuelle :** les opérations de suppression définitive ne sont volontairement pas exposées ; la modification, désactivation/réactivation, archivage et réinitialisation du mot de passe sont disponibles côté API, mais ne sont pas encore reliés à l'interface React. La gestion locale React n'est pas encore reliée à cette API. Ne pas considérer cette étape comme une bascule de production.
 
 ## API de permissions (préparation)
 
