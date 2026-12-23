@@ -45,7 +45,8 @@ Aucun secret, mot de passe ou clé privée ne doit être intégré au frontend o
 - Vérifier que le frontend peut être construit à la racine d'un domaine Cloudflare tout en conservant le chemin GitHub Pages actuel.
 
 ### Phase 2 — API et sécurité
-- Authentification, initialisation du premier administrateur, sessions et profil.
+- [x] Fondation authentification, initialisation du premier administrateur, sessions et profil.
+- Import sécurisé des comptes locaux, puis gestion centralisée des utilisateurs, rôles et équipes.
 - Gestion centralisée des utilisateurs, rôles, équipes et permissions.
 - Validation serveur et journal d'audit.
 
@@ -75,7 +76,10 @@ Les quotas gratuits doivent être vérifiés au moment du déploiement. Le coût
 
 - [x] Dépôt et architecture actuelle inspectés.
 - [x] Branche de travail créée : `cloudflare-migration-foundation`.
-- [ ] Schéma D1 initial.
-- [ ] Worker API minimal.
-- [ ] Tests et build.
+- [x] Schéma D1 initial.
+- [x] Worker API initial et routes de santé.
+- [x] Authentification serveur de base : initialisation protégée, login, session HttpOnly, logout, limitation des tentatives.
+- [x] Migration progressive des anciens hashes SHA-256 vers PBKDF2 après une connexion réussie (une fois les comptes importés).
+- [ ] API d'administration pour importer et gérer les comptes existants.
+- [ ] Tests automatisés et build validé par GitHub Actions.
 - [ ] Migration des domaines métier.
