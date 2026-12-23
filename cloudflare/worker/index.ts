@@ -248,6 +248,15 @@ export default {
           "SELECT COUNT(*) AS total FROM login_attempts WHERE attempt_key = ? AND attempted_at > ?"
         ).bind(attemptKey, new Date(Date.now() - 15 * 60 * 1000).toISOString()).first<{ total: number }>();
         if ((attempts?.total ?? 0) >= 10) return json({ error: "Trop de tentatives. Réessayez dans 15 minutes." }, 429);
+        const identifierMatches = await env.DB.prepare(
+          `SELECT COUNT(*) AS total FROM users
+           WHERE username_normalized = ? OR matricule_normalized = ? OR email_normalized = ?`
+        ).bind(identifier, identifier, identifier).first<{ total: number }>();
+        if ((identifierMatches?.total ?? 0) > 1) {
+          // Cross-field collisions (for example one user's username matching
+          // another user's email) must never select an arbitrary account.
+          return json({ error: "Identifiant ou mot de passe incorrect." }, 401);
+        }
         const account = await env.DB.prepare(
           `SELECT * FROM users WHERE username_normalized = ?
              OR matricule_normalized = ? OR email_normalized = ? LIMIT 1`
