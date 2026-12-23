@@ -395,6 +395,76 @@ export default {
         }
       }
 
+      if (request.method === "POST" && path === "/api/users/update") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        const body = await readJson(request);
+        const userId = typeof body?.userId === "string" ? body.userId : "";
+        if (!body || !userId) return json({ error: "invalid_request" }, 400);
+        const target = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>();
+        if (!target) return json({ error: "user_not_found" }, 404);
+
+        const username = body.username === undefined ? (target.username ?? "") : typeof body.username === "string" ? body.username.trim() : "";
+        const matricule = body.matricule === undefined ? (target.matricule ?? "") : typeof body.matricule === "string" ? body.matricule.trim() : "";
+        const email = body.email === undefined ? (target.email ?? "") : typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+        const fullName = body.fullName === undefined ? target.full_name : typeof body.fullName === "string" ? body.fullName.trim() : "";
+        const role = body.role === undefined ? target.role : typeof body.role === "string" ? body.role : "";
+        const accountStatus = body.accountStatus === undefined ? target.account_status : typeof body.accountStatus === "string" ? body.accountStatus : "";
+        const password = typeof body.password === "string" ? body.password : "";
+        if (!validUsername(username)) return json({ error: "invalid_username" }, 400);
+        if (matricule && (matricule.length > 80 || /\\s/.test(matricule))) return json({ error: "invalid_matricule" }, 400);
+        if (fullName.length < 2 || fullName.length > 160) return json({ error: "invalid_full_name" }, 400);
+        if (email && (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
+        if (!["admin", "manager", "supervisor", "employee"].includes(role)) return json({ error: "invalid_role" }, 400);
+        if (!["actif", "desactive", "archive"].includes(accountStatus)) return json({ error: "invalid_account_status" }, 400);
+        if (password && (password.length < 12 || password.length > 256)) return json({ error: "password_too_short" }, 400);
+        if (target.is_primary_admin === 1 && (role !== "admin" || accountStatus !== "actif")) {
+          return json({ error: "primary_admin_protected" }, 409);
+        }
+
+        const identifiers = [username.toLowerCase(), matricule.toLowerCase(), email].filter(Boolean);
+        const placeholders = identifiers.map(() => "?").join(", ");
+        const collisionSql = "SELECT id FROM users WHERE id <> ? AND (lower(COALESCE(username, '')) IN (" + placeholders + ") OR lower(COALESCE(matricule, '')) IN (" + placeholders + ") OR lower(COALESCE(email, '')) IN (" + placeholders + ")) LIMIT 1";
+        const collision = await env.DB.prepare(collisionSql).bind(userId, ...identifiers, ...identifiers, ...identifiers).first<{ id: string }>();
+        if (collision) return json({ error: "identifier_already_used" }, 409);
+
+        let oldProfile: Record<string, unknown> = {};
+        try { oldProfile = JSON.parse(target.profile_json) as Record<string, unknown>; } catch { /* ignore malformed profile */ }
+        const profilePatch = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
+          ? body.profile as Record<string, unknown> : {};
+        const profile = { ...oldProfile, ...profilePatch };
+        for (const key of Object.keys(profile)) {
+          const value = profile[key];
+          if (typeof value === "string" && value.length > 500) return json({ error: "profile_field_too_long" }, 400);
+        }
+        const now = new Date().toISOString();
+        const passwordHash = password ? await hashPassword(password) : target.password_hash;
+        const before = { username: target.username, matricule: target.matricule, email: target.email, fullName: target.full_name, role: target.role, accountStatus: target.account_status };
+        const after = { username, matricule: matricule || null, email: email || null, fullName, role, accountStatus };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "UPDATE users SET username = ?, username_normalized = ?, matricule = ?, matricule_normalized = ?, email = ?, email_normalized = ?, full_name = ?, role = ?, account_status = ?, password_hash = ?, profile_json = ?, updated_at = ? WHERE id = ?"
+          ).bind(username, username.toLowerCase(), matricule || null, matricule ? matricule.toLowerCase() : null,
+            email || null, email || null, fullName, role, accountStatus, passwordHash, JSON.stringify(profile), now, userId),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) VALUES (?, ?, ?, 'user', ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, password ? "user.update_and_password_reset" : "user.update",
+            userId, JSON.stringify(before), JSON.stringify(after), now),
+        ];
+        if (password || accountStatus !== "actif") {
+          statements.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, userId));
+        }
+        try {
+          await env.DB.batch(statements);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "identifier_already_used" }, 409);
+          throw error;
+        }
+        return json({ ok: true, user: { ...profile, id: userId, ...after, isPrimaryAdmin: target.is_primary_admin === 1 } });
+      }
+
       // Effective permissions are calculated on the server; client-side role
       // changes cannot grant access to protected API resources.
       if (path.startsWith("/api/access/")) {
