@@ -450,10 +450,10 @@ export default {
             if (typeof value !== "string" || value.length > (key === "jobTitle" || key === "site" ? 120 : 80)) {
               return json({ error: "invalid_profile_field" }, 400);
             }
-            if ((key === "plannedStart" || key === "plannedEnd") && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(value)) {
+            if ((key === "plannedStart" || key === "plannedEnd") && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
               return json({ error: "invalid_schedule_time" }, 400);
             }
-            if (key === "hireDate" && value && !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+            if (key === "hireDate" && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
               return json({ error: "invalid_hire_date" }, 400);
             }
             profile[key] = value;
