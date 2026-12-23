@@ -88,6 +88,18 @@ async function verifyPassword(password: string, stored: string): Promise<boolean
     return false;
   }
 }
+async function verifyLegacyPassword(password: string, stored: string): Promise<boolean> {
+  const separator = stored.indexOf("$");
+  if (separator <= 0) return false;
+  const salt = stored.slice(0, separator);
+  const expected = stored.slice(separator + 1);
+  if (!/^[a-f0-9]{32}$/i.test(salt) || !/^[a-f0-9]{64}$/i.test(expected)) return false;
+  const actual = await sha256(`${salt}:${password}`);
+  if (actual.length !== expected.length) return false;
+  let difference = 0;
+  for (let i = 0; i < actual.length; i++) difference |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  return difference === 0;
+}
 function cookieValue(request: Request, name: string): string | null {
   const cookie = request.headers.get("cookie") ?? "";
   for (const part of cookie.split(";")) {
@@ -240,7 +252,12 @@ export default {
           `SELECT * FROM users WHERE username_normalized = ?
              OR matricule_normalized = ? OR email_normalized = ? LIMIT 1`
         ).bind(identifier, identifier, identifier).first<UserRow>();
-        const valid = account ? await verifyPassword(password, account.password_hash) : false;
+        const isCurrentHash = account?.password_hash.startsWith("pbkdf2$") ?? false;
+        const valid = account
+          ? isCurrentHash
+            ? await verifyPassword(password, account.password_hash)
+            : await verifyLegacyPassword(password, account.password_hash)
+          : false;
         if (!account || !valid) {
           await env.DB.prepare("INSERT INTO login_attempts (attempt_key) VALUES (?)").bind(attemptKey).run();
           return json({ error: "Identifiant ou mot de passe incorrect." }, 401);
@@ -249,6 +266,11 @@ export default {
           return json({ error: account.account_status === "archive" ? "Ce compte est archivé. Contactez un administrateur." : "Ce compte est désactivé. Contactez un administrateur." }, 403);
         }
         await env.DB.prepare("DELETE FROM login_attempts WHERE attempt_key = ?").bind(attemptKey).run();
+        if (!isCurrentHash) {
+          const upgradedHash = await hashPassword(password);
+          await env.DB.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+            .bind(upgradedHash, new Date().toISOString(), account.id).run();
+        }
         const token = bytesToBase64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
         const ttlHours = Math.min(24, Math.max(1, Number(env.SESSION_TTL_HOURS ?? 12) || 12));
         const ttl = ttlHours * 60 * 60;
