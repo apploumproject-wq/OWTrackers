@@ -329,7 +329,11 @@ export default {
             const rows = await env.DB.prepare(
               "SELECT permission FROM supervisor_permissions WHERE enabled = 1 ORDER BY permission"
             ).all<{ permission: string }>();
-            permissions = ["view:own_profile", "view:management_dashboard", "manage:leaves", "view:projects", ...(rows.results ?? []).map((row) => row.permission)];
+            const configured = rows.results ?? [];
+            // Match BASE_ROLE_PERMISSIONS.supervisor until an administrator has
+            // explicitly saved the configurable permission set.
+            const defaults = ["manage:employees", "manage:schedules", "manage:quality", "view:objectives_stats", "approve:outings"];
+            permissions = ["view:own_profile", "view:management_dashboard", "manage:leaves", "view:projects", ...(configured.length ? configured.map((row) => row.permission) : defaults)];
           }
           const planning = await env.DB.prepare(
             "SELECT enabled FROM planning_access WHERE user_id = ?"
@@ -342,7 +346,9 @@ export default {
           if (denied) return denied;
           const rows = await env.DB.prepare("SELECT permission, enabled FROM supervisor_permissions ORDER BY permission")
             .all<{ permission: string; enabled: number }>();
-          return json({ allowedOptions: configurable, enabled: (rows.results ?? []).filter((row) => row.enabled === 1).map((row) => row.permission) });
+          const stored = rows.results ?? [];
+          const defaults = ["manage:employees", "manage:schedules", "manage:quality", "view:objectives_stats", "approve:outings"];
+          return json({ allowedOptions: configurable, enabled: stored.length ? stored.filter((row) => row.enabled === 1).map((row) => row.permission) : defaults });
         }
 
         if (request.method === "POST" && path === "/api/access/supervisor-permissions") {
