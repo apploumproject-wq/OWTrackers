@@ -28,7 +28,7 @@ The Worker currently exposes these server-side routes:
 
 ### Required first-admin protection
 
-Before deploying the Worker, generate a long random setup secret and store it as a Worker secret named `SETUP_SECRET` (never as a plain variable, frontend setting or GitHub file). The first-admin endpoint requires the `x-owtrackers-setup-key` header to match this secret. Do not expose this secret in React code or commit it. The UI integration must collect it only for the one-time initial setup and send it directly to the API.
+Before deploying the Worker, generate a long random setup secret and store it as a Worker secret named `SETUP_SECRET` (never as a plain variable, frontend setting or GitHub file). The first-admin endpoint requires the `x-owtrackers-setup-key` header to match this secret. Do not expose this secret in React code or commit it. The UI integration must collect it only for the one-time initial setup and send it directly to the API. The secret must not be stored in localStorage, sessionStorage, browser cookies, or the user's profile.
 
 For example, generate a secret locally with a password manager or a cryptographically secure generator, then set it with Wrangler from the `cloudflare` directory:
 ```sh
@@ -37,7 +37,7 @@ npx wrangler secret put SETUP_SECRET
 
 ### Security model
 
-- Passwords use PBKDF2-HMAC-SHA-256 on the Worker; password hashes are never sent to the browser.
+- New passwords use PBKDF2-HMAC-SHA-256 on the Worker; password hashes are never sent to the browser. The Worker can verify the existing local SHA-256-salted format during a controlled account import and immediately replace it with PBKDF2 after a successful login.
 - Sessions use random opaque tokens; only SHA-256 token digests are stored in D1.
 - Session cookies are HttpOnly, Secure, SameSite=Lax, Path=/ and have a bounded lifetime.
 - Login failures are throttled by a hashed identifier/IP key.
