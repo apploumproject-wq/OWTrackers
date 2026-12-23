@@ -10,6 +10,7 @@ export interface Env {
   DB: D1DatabaseLike;
   APP_ORIGIN?: string;
   SESSION_TTL_HOURS?: string;
+  SETUP_SECRET?: string;
 }
 
 type UserRow = {
@@ -142,6 +143,12 @@ async function currentUser(request: Request, env: Env): Promise<UserRow | null> 
   ).bind(tokenHash, new Date().toISOString()).first<UserRow>();
   return row;
 }
+function constantTimeEqual(left: string, right: string): boolean {
+  if (!left || !right || left.length !== right.length) return false;
+  let difference = 0;
+  for (let i = 0; i < left.length; i++) difference |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return difference === 0;
+}
 function validUsername(value: string): boolean {
   return value.length >= 2 && value.length <= 80 && !/\s/.test(value);
 }
@@ -172,6 +179,9 @@ export default {
       }
 
       if (request.method === "POST" && path === "/api/auth/setup") {
+        if (!env.SETUP_SECRET || !constantTimeEqual(request.headers.get("x-owtrackers-setup-key") ?? "", env.SETUP_SECRET)) {
+          return json({ error: "setup_not_authorized" }, 403);
+        }
         const body = await readJson(request);
         if (!body) return json({ error: "invalid_json" }, 400);
         const username = typeof body.username === "string" ? body.username.trim() : "";
