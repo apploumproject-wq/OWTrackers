@@ -2,7 +2,7 @@
 
 This directory contains the first isolated Cloudflare deployment foundation.
 
-- `worker/index.ts`: minimal API with health and D1 readiness endpoints only.
+- `worker/index.ts`: health/readiness endpoints plus the first server-side authentication and session API.
 - `schema/0001_initial.sql`: D1 baseline for server-side identities, sessions and a loss-minimizing JSON record store.
 - `wrangler.toml.example`: configuration template. Do not commit real account IDs, tokens or secrets.
 
