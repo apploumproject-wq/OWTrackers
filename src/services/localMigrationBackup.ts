@@ -164,3 +164,203 @@ export function downloadLocalMigrationBackup(): LocalMigrationBackupV1 {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return backup;
 }
+
+
+export interface MigrationValidationIssue {
+  severity: "error" | "warning";
+  code: string;
+  message: string;
+  count?: number;
+}
+
+export interface LocalMigrationValidationReport {
+  valid: boolean;
+  keyCount: number;
+  recordCount: number;
+  accountCount: number;
+  primaryAdminCount: number;
+  issues: MigrationValidationIssue[];
+}
+
+const ARRAY_KEYS = [
+  "owtrackers_schedules_v2", "owtrackers_outing_requests_v2",
+  "owtrackers_companies_v1", "owtrackers_tasks_v1", "owtrackers_accounts_v2",
+  "owtrackers_teams_v2", "owtrackers_ref_times_v1", "owtrackers_objectives_v2",
+  "owtrackers_qc_criteria_v1", "owtrackers_qc_records_v2",
+  "owtrackers_correction_requests_v2", "owtrackers_audit_logs_v2",
+  "owtrackers_projects_v1", "owtrackers_form_templates_v1", "owtrackers_leaves_v1",
+  "owtrackers_planning_manual_rows_v1",
+] as const;
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function addIssue(
+  issues: MigrationValidationIssue[],
+  severity: MigrationValidationIssue["severity"],
+  code: string,
+  message: string,
+  count?: number,
+) {
+  issues.push({ severity, code, message, ...(count === undefined ? {} : { count }) });
+}
+
+/**
+ * Performs a read-only structural and referential preview. It never writes to
+ * localStorage, D1, or the selected backup file.
+ */
+export function validateLocalMigrationBackup(
+  backup: LocalMigrationBackupV1,
+): LocalMigrationValidationReport {
+  const issues: MigrationValidationIssue[] = [];
+  const entries = backup.entries;
+  const accountValue = entries["owtrackers_accounts_v2"];
+  const accounts = Array.isArray(accountValue) ? accountValue : [];
+  const accountIds = new Set<string>();
+  const teamValue = entries["owtrackers_teams_v2"];
+  const teams = Array.isArray(teamValue) ? teamValue : [];
+  const teamIds = new Set<string>();
+  const companyValue = entries["owtrackers_companies_v1"];
+  const companies = Array.isArray(companyValue) ? companyValue : [];
+  const companyIds = new Set<string>();
+  const taskValue = entries["owtrackers_tasks_v1"];
+  const tasks = Array.isArray(taskValue) ? taskValue : [];
+  const taskIds = new Set<string>();
+
+  for (const key of ARRAY_KEYS) {
+    if (entries[key] !== undefined && !Array.isArray(entries[key])) {
+      addIssue(issues, "error", "INVALID_COLLECTION_TYPE", `La rubrique ${key} doit être une liste.`);
+    }
+  }
+
+  for (const [key, value] of Object.entries(entries)) {
+    if (key === "owtrackers_company_task_map_v1" || key === "owtrackers_planning_day_counts_v1" ||
+        key === "owtrackers_admin_config_v1") {
+      if (!asObject(value)) addIssue(issues, "error", "INVALID_OBJECT_TYPE", `La rubrique ${key} doit être un objet.`);
+      continue;
+    }
+    if (key.startsWith("owtrackers_shift_v2_") && !asObject(value)) {
+      addIssue(issues, "error", "INVALID_SHIFT", `L'état de présence ${key} doit être un objet.`);
+    }
+    if (key.startsWith("owtrackers_activities_v3_") && !Array.isArray(value)) {
+      addIssue(issues, "error", "INVALID_ACTIVITIES", `Les activités ${key} doivent être une liste.`);
+    }
+  }
+
+  const collectIds = (items: unknown[], label: string, target: Set<string>) => {
+    const seen = new Set<string>();
+    for (let index = 0; index < items.length; index += 1) {
+      const row = asObject(items[index]);
+      if (!row) {
+        addIssue(issues, "error", "INVALID_RECORD", `${label} : l'enregistrement ${index + 1} n'est pas un objet.`);
+        continue;
+      }
+      if (typeof row.id !== "string" || !row.id.trim()) {
+        addIssue(issues, "error", "MISSING_ID", `${label} : identifiant manquant à l'enregistrement ${index + 1}.`);
+        continue;
+      }
+      if (seen.has(row.id)) addIssue(issues, "error", "DUPLICATE_ID", `${label} contient un identifiant en double : ${row.id}.`);
+      seen.add(row.id);
+      target.add(row.id);
+    }
+  };
+
+  collectIds(accounts, "Comptes", accountIds);
+  collectIds(teams, "Équipes", teamIds);
+  collectIds(companies, "Sociétés", companyIds);
+  collectIds(tasks, "Tâches", taskIds);
+
+  for (const key of ARRAY_KEYS) {
+    if (["owtrackers_accounts_v2", "owtrackers_teams_v2", "owtrackers_companies_v1", "owtrackers_tasks_v1"].includes(key)) continue;
+    const items = entries[key];
+    if (!Array.isArray(items)) continue;
+    collectIds(items, key, new Set<string>());
+  }
+
+  const primaryAdmins = accounts.filter((item) => asObject(item)?.isPrimaryAdmin === true);
+  if (accounts.length === 0) addIssue(issues, "error", "NO_ACCOUNTS", "Aucun compte utilisateur n'est présent dans la sauvegarde.");
+  if (primaryAdmins.length !== 1) {
+    addIssue(issues, "error", "PRIMARY_ADMIN_COUNT", `Un seul administrateur principal est attendu ; ${primaryAdmins.length} trouvé(s).`);
+  }
+
+  for (const item of accounts) {
+    const row = asObject(item);
+    if (!row) continue;
+    if (typeof row.passwordHash !== "string" || !row.passwordHash.includes("$")) {
+      addIssue(issues, "warning", "PASSWORD_HASH_MISSING", `Le compte ${String(row.id ?? "sans ID")} ne semble pas contenir un ancien hash de mot de passe exploitable.`);
+    }
+    if (typeof row.teamId === "string" && row.teamId && teams.length > 0 && !teamIds.has(row.teamId)) {
+      addIssue(issues, "warning", "UNKNOWN_TEAM", `Le compte ${String(row.id)} référence une équipe absente : ${row.teamId}.`);
+    }
+  }
+
+  for (const item of teams) {
+    const row = asObject(item);
+    if (row && typeof row.supervisorId === "string" && row.supervisorId && accounts.length > 0 && !accountIds.has(row.supervisorId)) {
+      addIssue(issues, "warning", "UNKNOWN_SUPERVISOR", `L'équipe ${String(row.id)} référence un superviseur absent : ${row.supervisorId}.`);
+    }
+  }
+
+  const referenceTimes = entries["owtrackers_ref_times_v1"];
+  if (Array.isArray(referenceTimes)) {
+    for (const item of referenceTimes) {
+      const row = asObject(item);
+      if (!row) continue;
+      if (typeof row.companyId === "string" && companies.length > 0 && !companyIds.has(row.companyId)) {
+        addIssue(issues, "warning", "UNKNOWN_COMPANY", `Un temps de référence référence une société absente : ${row.companyId}.`);
+      }
+      if (typeof row.taskId === "string" && tasks.length > 0 && !taskIds.has(row.taskId)) {
+        addIssue(issues, "warning", "UNKNOWN_TASK", `Un temps de référence référence une tâche absente : ${row.taskId}.`);
+      }
+    }
+  }
+
+  const taskMap = asObject(entries["owtrackers_company_task_map_v1"]);
+  if (taskMap) {
+    for (const [companyId, taskList] of Object.entries(taskMap)) {
+      if (companies.length > 0 && !companyIds.has(companyId)) {
+        addIssue(issues, "warning", "TASK_MAP_UNKNOWN_COMPANY", `La configuration société/tâches référence une société absente : ${companyId}.`);
+      }
+      if (!Array.isArray(taskList)) {
+        addIssue(issues, "error", "INVALID_TASK_MAP", `La liste des tâches de la société ${companyId} est invalide.`);
+        continue;
+      }
+      for (const taskId of taskList) {
+        if (typeof taskId !== "string" || (tasks.length > 0 && !taskIds.has(taskId))) {
+          addIssue(issues, "warning", "TASK_MAP_UNKNOWN_TASK", `La société ${companyId} référence une tâche absente : ${String(taskId)}.`);
+        }
+      }
+    }
+  }
+
+  for (const prefix of DATA_KEY_PREFIXES) {
+    for (const [key, value] of Object.entries(entries)) {
+      if (!key.startsWith(prefix)) continue;
+      const ownerId = key.slice(prefix.length);
+      if (!accountIds.has(ownerId)) {
+        addIssue(issues, "warning", "UNKNOWN_DATA_OWNER", `Les données ${key} ne correspondent à aucun compte sauvegardé.`);
+      }
+      if (prefix === "owtrackers_activities_v3_" && Array.isArray(value)) {
+        for (const activity of value) {
+          const row = asObject(activity);
+          if (row && typeof row.userId === "string" && row.userId !== ownerId) {
+            addIssue(issues, "error", "ACTIVITY_OWNER_MISMATCH", `Une activité de ${key} appartient à un autre utilisateur (${row.userId}).`);
+          }
+        }
+      }
+    }
+  }
+
+  const recordCount = Object.values(entries).reduce((total, value) => total + countRecords(value), 0);
+  return {
+    valid: !issues.some((issue) => issue.severity === "error"),
+    keyCount: Object.keys(entries).length,
+    recordCount,
+    accountCount: accounts.length,
+    primaryAdminCount: primaryAdmins.length,
+    issues,
+  };
+}
