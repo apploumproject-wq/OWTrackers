@@ -22,6 +22,6 @@ jobs:
       - name: Install dependencies
         run: npm install
       - name: Type-check Cloudflare Worker
-        run: npx tsc --noEmit --target ES2022 --module ESNext --lib ES2022,DOM --skipLibCheck cloudflare/worker/index.ts
+        run: npx tsc --noEmit --target ES2022 --module ESNext --lib ES2022,DOM --skipLibCheck --ignoreConfig cloudflare/worker/index.ts
       - name: Build frontend for Cloudflare root path
         run: npm run build
