@@ -36,6 +36,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_matricule_normalized_uq
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_normalized_uq
   ON users(email_normalized) WHERE email_normalized IS NOT NULL;
 CREATE INDEX IF NOT EXISTS users_role_status_idx ON users(role, account_status);
+CREATE UNIQUE INDEX IF NOT EXISTS users_single_primary_admin_uq
+  ON users(is_primary_admin) WHERE is_primary_admin = 1;
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
