@@ -1,5 +1,11 @@
+interface D1DatabaseLike {
+  prepare(query: string): {
+    first<T = Record<string, unknown>>(): Promise<T | null>;
+  };
+}
+
 export interface Env {
-  DB: D1Database;
+  DB: D1DatabaseLike;
   APP_ORIGIN?: string;
 }
 
