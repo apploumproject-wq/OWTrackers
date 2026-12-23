@@ -167,6 +167,89 @@ function validUsername(value: string): boolean {
   return value.length >= 2 && value.length <= 80 && !/\s/.test(value);
 }
 
+const MIGRATION_STATIC_KEYS = new Set([
+  "owtrackers_admin_config_v1", "owtrackers_schedules_v2", "owtrackers_outing_requests_v2",
+  "owtrackers_companies_v1", "owtrackers_tasks_v1", "owtrackers_company_task_map_v1",
+  "owtrackers_accounts_v2", "owtrackers_teams_v2", "owtrackers_supervisor_perms_v1",
+  "owtrackers_ref_times_v1", "owtrackers_objectives_v2", "owtrackers_qc_criteria_v1",
+  "owtrackers_qc_records_v2", "owtrackers_correction_requests_v2", "owtrackers_audit_logs_v2",
+  "owtrackers_projects_v1", "owtrackers_form_templates_v1", "owtrackers_leaves_v1",
+  "owtrackers_planning_manual_rows_v1", "owtrackers_planning_day_counts_v1",
+  "owtrackers_planning_access_users_v1",
+]);
+function allowedMigrationKey(key: string): boolean {
+  return MIGRATION_STATIC_KEYS.has(key) ||
+    (key.startsWith("owtrackers_shift_v2_") && key.length > "owtrackers_shift_v2_".length) ||
+    (key.startsWith("owtrackers_activities_v3_") && key.length > "owtrackers_activities_v3_".length);
+}
+function migrationRecordCount(value: unknown): number {
+  if (Array.isArray(value)) return value.length;
+  if (value && typeof value === "object") return Object.keys(value).length;
+  return 1;
+}
+function validateMigrationEnvelope(value: unknown): { keyCount: number; recordCount: number; accountCount: number; primaryAdminCount: number; errors: string[] } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const backup = value as Record<string, unknown>;
+  if (backup.format !== "owtrackers-local-backup" || backup.version !== 1 || backup.app !== "OWTrackers" ||
+      typeof backup.createdAt !== "string" || Number.isNaN(Date.parse(backup.createdAt)) ||
+      typeof backup.sourceOrigin !== "string" || backup.sourceOrigin.length > 500 ||
+      !backup.entries || typeof backup.entries !== "object" || Array.isArray(backup.entries) ||
+      !backup.summary || typeof backup.summary !== "object" || Array.isArray(backup.summary)) return null;
+  const entries = backup.entries as Record<string, unknown>;
+  const keys = Object.keys(entries);
+  if (keys.length > 64 || keys.some((key) => !allowedMigrationKey(key))) return null;
+  const summary = backup.summary as Record<string, unknown>;
+  if (summary.keyCount !== keys.length || typeof summary.recordCount !== "number" ||
+      !Number.isSafeInteger(summary.recordCount) || summary.recordCount < 0 ||
+      typeof summary.jsonBytes !== "number" || !Number.isSafeInteger(summary.jsonBytes) || summary.jsonBytes < 0) return null;
+  const errors: string[] = [];
+  const arrays = [
+    "owtrackers_schedules_v2", "owtrackers_outing_requests_v2", "owtrackers_companies_v1",
+    "owtrackers_tasks_v1", "owtrackers_accounts_v2", "owtrackers_teams_v2",
+    "owtrackers_ref_times_v1", "owtrackers_objectives_v2", "owtrackers_qc_criteria_v1",
+    "owtrackers_qc_records_v2", "owtrackers_correction_requests_v2", "owtrackers_audit_logs_v2",
+    "owtrackers_projects_v1", "owtrackers_form_templates_v1", "owtrackers_leaves_v1",
+    "owtrackers_planning_manual_rows_v1",
+  ];
+  for (const key of arrays) {
+    if (entries[key] !== undefined && !Array.isArray(entries[key])) errors.push("INVALID_COLLECTION_TYPE:" + key);
+  }
+  for (const key of ["owtrackers_admin_config_v1", "owtrackers_company_task_map_v1", "owtrackers_planning_day_counts_v1"]) {
+    if (entries[key] !== undefined && (!entries[key] || typeof entries[key] !== "object" || Array.isArray(entries[key]))) {
+      errors.push("INVALID_OBJECT_TYPE:" + key);
+    }
+  }
+  for (const key of Object.keys(entries)) {
+    if (key.startsWith("owtrackers_shift_v2_") &&
+        (!entries[key] || typeof entries[key] !== "object" || Array.isArray(entries[key]))) errors.push("INVALID_SHIFT:" + key);
+    if (key.startsWith("owtrackers_activities_v3_") && !Array.isArray(entries[key])) errors.push("INVALID_ACTIVITIES:" + key);
+  }
+  const accounts = Array.isArray(entries.owtrackers_accounts_v2) ? entries.owtrackers_accounts_v2 : [];
+  const primaryAdminCount = accounts.filter((item) =>
+    Boolean(item) && typeof item === "object" && !Array.isArray(item) &&
+    (item as Record<string, unknown>).isPrimaryAdmin === true
+  ).length;
+  if (!accounts.length) errors.push("NO_ACCOUNTS");
+  if (primaryAdminCount !== 1) errors.push("PRIMARY_ADMIN_COUNT");
+  for (const [key, collection] of Object.entries(entries)) {
+    if (!Array.isArray(collection)) continue;
+    const ids = new Set<string>();
+    collection.forEach((item, index) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        errors.push("INVALID_RECORD:" + key + ":" + index);
+        return;
+      }
+      const id = (item as Record<string, unknown>).id;
+      if (typeof id !== "string" || !id.trim()) errors.push("MISSING_ID:" + key + ":" + index);
+      else if (ids.has(id)) errors.push("DUPLICATE_ID:" + key + ":" + id);
+      else ids.add(id);
+    });
+  }
+  const recordCount = Object.values(entries).reduce((sum, item) => sum + migrationRecordCount(item), 0);
+  if (summary.recordCount !== recordCount) errors.push("SUMMARY_RECORD_COUNT_MISMATCH");
+  return { keyCount: keys.length, recordCount, accountCount: accounts.length, primaryAdminCount, errors };
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -306,6 +389,32 @@ export default {
         return json({ ok: true }, 200, { "set-cookie": clearSessionCookie() });
       }
 
+
+
+      // Server-side backup validation only. This endpoint deliberately performs
+      // no D1 writes; import remains disabled until account reconciliation exists.
+      if (request.method === "POST" && path === "/api/migration/preview") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        const declaredLength = Number(request.headers.get("content-length") ?? "0");
+        if (declaredLength > 50 * 1024 * 1024) return json({ error: "backup_too_large" }, 413);
+        const raw = await request.text();
+        if (new TextEncoder().encode(raw).byteLength > 50 * 1024 * 1024) return json({ error: "backup_too_large" }, 413);
+        let backup: unknown;
+        try { backup = JSON.parse(raw) as unknown; } catch { return json({ error: "invalid_json" }, 400); }
+        const report = validateMigrationEnvelope(backup);
+        if (!report) return json({ error: "invalid_backup_envelope_or_keys" }, 400);
+        const digest = await sha256(raw);
+        return json({
+          previewOnly: true,
+          writesPerformed: false,
+          digest,
+          ...report,
+          valid: report.errors.length === 0,
+          warnings: ["SERVER_PREVIEW_ONLY", "ACCOUNT_RECONCILIATION_REQUIRED_BEFORE_IMPORT"],
+        });
+      }
 
       // User administration is server-side and restricted to administrators.
       // Password hashes are never included in user API responses.
