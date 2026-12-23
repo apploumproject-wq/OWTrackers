@@ -180,7 +180,7 @@ export default {
         return json({ ok: false, database: "unavailable" }, 503);
       }
     }
-    if (!path.startsWith("/api/auth/")) return json({ error: "not_found" }, 404);
+    if (!path.startsWith("/api/")) return json({ error: "not_found" }, 404);
     if (!["GET", "POST"].includes(request.method)) return json({ error: "method_not_allowed" }, 405);
     if (!sameOrigin(request, env)) return json({ error: "origin_not_allowed" }, 403);
 
