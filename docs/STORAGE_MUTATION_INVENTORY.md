@@ -7,12 +7,12 @@ Cet inventaire est dérivé de `src/services/storageService.ts` sur la branche `
 | Domaine | Collections / tables | Couverture Worker actuelle | Travail restant |
 |---|---|---|---|
 | Référentiels globaux | `companies`, `tasks`, `company_task_map`, `teams`, `reference_times`, `objectives`, `quality_criteria`, `form_templates`, `projects`, `admin_config` | `POST /api/data/mutations` admin/manager, create/update/delete, contrôle de version, audit serveur, transaction D1 | Validation de forme/champs, reçus idempotents operationId et gardes D1 de références croisées ajoutés pour sociétés, tâches, équipes, objectifs et projets ; compléter les cas métier restants |
-| Comptes | table `users` | `POST /api/users` création idempotente ; `POST /api/users/update` mise à jour idempotente, statut et révocation de sessions ; transactions horaires intégrées | Import Excel, affectations projet, contrôle de périmètre métier complet |
+| Comptes | table `users` | `POST /api/users`, `/api/users/update` et `/api/users/import` ; reçus idempotents ; horaires et affectations projet atomiques ; import en lots de 10 | Branchement de l'écran Excel au transport Cloudflare ; vérification du périmètre métier complet |
 | Permissions superviseur | table `supervisor_permissions` | Route dédiée admin | Vérifier l'équivalence exacte avec le modèle local et l'interface |
 | Accès planning | table `planning_access` | Route dédiée admin | Vérifier l'équivalence et les changements multi-postes |
 | Horaires | `app_records/schedules` | Création/mise à jour/suppression atomique via les routes de compte ; propriétaire dérivé du compte cible validé | Route autonome `saveEmployeeSchedule` (les affectations projet sont synchronisées par les routes de compte) |
 | Sorties | `app_records/outing_requests` | Lecture bootstrap/import seulement | Création employé et décision gestionnaire atomiques et auditées |
-| Présence / minuteries | `app_records/shift_states` | Lecture bootstrap/import seulement | Transitions de statut, ancrages temporels et idempotence |
+| Présence / minuteries | `app_records/shift_states` | `POST /api/shift/transition` met à jour le statut, les ancrages, les métriques du compte et un reçu idempotent dans une transaction | Démarrage/édition/fin des minuteries ; création d'activité et contrôle qualité atomiques |
 | Activités | `app_records/activities` | Lecture bootstrap/import seulement | Création immuable, déduplication, propriétaire et reprise réseau |
 | Qualité | `app_records/quality_records` | Lecture bootstrap/import seulement | Contrôle, validation et correction avec droits et audit |
 | Corrections | `app_records/correction_requests` | Lecture bootstrap/import seulement | Création employé, traitement gestionnaire et transitions permises |
@@ -27,10 +27,10 @@ La mutation générique actuelle est volontairement limitée aux dix collections
 ### Comptes, équipes et référentiels
 
 - `initializePrimaryAdmin` : crée le premier compte et l'audit local ; à remplacer par l'initialisation serveur dédiée.
-- `createManagedUser` : écrit `users` et un horaire initial dans `schedules` ; `POST /api/users` crée maintenant ces deux lignes dans une seule transaction D1 pour les rôles employee/supervisor. La route autorise maintenant admin à créer tous les rôles et manager à créer seulement employee/supervisor ; le GET de liste reste admin-only. La création de compte utilise maintenant un reçu idempotent commun avec les mutations globales ; les mises à jour et les affectations projet restent à traiter.
-- `importEmployeesFromExcel` : écrit plusieurs comptes, horaires et parfois projets/affectations ; l'import Excel serveur reste à construire, avec prévalidation et lots atomiques.
-- `updateManagedUser` : la route Worker `/api/users/update` met maintenant à jour le compte et l'horaire dans la même transaction, avec contrôle de version, reçu idempotent, et suppression de l'horaire si le rôle n'est plus employee/supervisor. Les affectations projet sont maintenant réconciliées atomiquement dans les routes de création/mise à jour ; l'import Excel reste à intégrer.
-- `setEmployeeAccountStatus` : modifie le statut du compte et journalise la décision ; l'accès doit être révoqué/filtré immédiatement côté Worker.
+- `createManagedUser` : `/api/users` crée compte + horaire + affectations projet dans une transaction idempotente. Admin peut créer tous les rôles ; manager seulement employee/supervisor. Le GET de liste reste admin-only.
+- `importEmployeesFromExcel` : le backend `/api/users/import` valide les lignes, crée comptes/horaires/projets dans des lots atomiques de 10 maximum, retourne les rejets et les mots de passe provisoires ; `cloudflareDataService.importUsers` découpe et rejoue les lots. L'écran Excel doit encore appeler ce transport.
+- `updateManagedUser` : `/api/users/update` met à jour compte, horaire et affectations projet dans une transaction avec contrôle de version et reçu idempotent ; manager peut modifier seulement employee/supervisor ; l'horaire est supprimé si le rôle quitte ces catégories.
+- `setEmployeeAccountStatus` : couvert par `/api/users/update`, qui met à jour le statut et révoque les sessions dans la transaction.
 - `saveEmployeeSchedule` : les champs horaires sont maintenant traités atomiquement par `/api/users/update` ; une route autonome dédiée à la modification d'horaire reste à ajouter si l'interface l'appelle sans modifier le compte.
 - `saveTeam` : écrit `teams`, avec références superviseur et société par défaut ; vérifier ces références côté Worker.
 - `saveSupervisorPermissions` et `setUserPlanningAccess` : utilisent des tables dédiées et doivent conserver les routes d'autorisation dédiées.
@@ -52,13 +52,13 @@ La mutation générique actuelle est volontairement limitée aux dix collections
 - `savePlanningManualRow`, `addPlanningDayRow`, `deletePlanningManualRow` : écrivent les lignes manuelles et/ou les compteurs journaliers. Les deux doivent rester cohérents dans une seule transaction.
 - `createFormTemplate`, `updateFormTemplate` : mutations de modèles ; valider les champs, IDs et limites de formulaire.
 - `createProject`, `addProjectCompany`, `updateProjectCompany`, `removeProjectCompany`, `addProjectTask`, `updateProjectTask`, `removeProjectTask`, `updateProjectInfo`, `toggleProjectActive`, `updateProjectAssignments`, `toggleEmployeeAssignmentOnProject`, `publishProjectFormVersion` : toutes modifient le document projet. Vérifier les sociétés, tâches, équipes, employés et versions de formulaire référencés ; la publication doit être append-only et versionnée.
-- `_syncUserProjectAssignments` : écrit les projets à partir des affectations de compte ; doit être intégré à la mutation de compte correspondante plutôt que déclenché séparément.
+- `_syncUserProjectAssignments` : réconciliation intégrée à `/api/users`, `/api/users/update` et `/api/users/import`, avec mises à jour de projets et audits dans la transaction du compte.
 
 ### Présence, activités et compteurs
 
-- `transitionServiceStatus`, `startTreatmentSession`, `startPauseSession`, `startOutingSession`, `updateActiveTimerFields` : modifient l'état de présence d'un utilisateur. Le propriétaire doit être dérivé de la session ; les transitions doivent être validées depuis l'état D1 courant.
+- `transitionServiceStatus` : `/api/shift/transition` dérive le propriétaire de la session, valide le statut depuis l'état D1 courant, recalcule la présence et les métriques du compte, et enregistre un reçu idempotent atomiquement. `startTreatmentSession`, `startPauseSession`, `startOutingSession` et `updateActiveTimerFields` restent à implémenter.
 - `completeTimerSession` : opération composée particulièrement sensible : termine l'état de shift, ajoute une activité, met à jour les métriques du compte et peut créer un enregistrement qualité. Toutes les écritures doivent être atomiques et protégées par un `operationId` stable.
-- `syncAccountMetricsFromShift` : met à jour les métriques du compte à partir de l'état de shift ; ces valeurs doivent être calculées côté Worker, jamais acceptées comme compteurs faisant autorité depuis le navigateur.
+- `syncAccountMetricsFromShift` : les métriques de statut/présence/productivité/pause sont maintenant calculées côté Worker pour les transitions de statut ; les compteurs de traitement seront mis à jour lors de la fin de minuterie.
 - `saveShiftState` et `saveActivitiesForUser` : helpers locaux de persistance ; ne doivent pas devenir des endpoints CRUD génériques.
 - `syncPendingActivitiesForUser` : déduplique localement les activités en attente ; la déduplication finale doit être garantie par une clé unique/operationId D1.
 
