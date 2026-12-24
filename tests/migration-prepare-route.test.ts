@@ -34,7 +34,7 @@ const digest = createHash("sha256").update(JSON.stringify(backup)).digest("hex")
 
 class FakeStatement {
   private values: unknown[] = [];
-  constructor(private readonly query: string, private readonly state: { acquired: boolean; existingBatch?: boolean }) {}
+  constructor(private readonly query: string, private readonly state: { acquired: boolean; existingBatch?: boolean; changeAfterAcquire?: boolean }) {}
   bind(...values: unknown[]): this { this.values = values; return this; }
   async first<T>(): Promise<T | null> {
     if (this.query.includes("FROM sessions s JOIN users u")) return actor as T;
@@ -60,7 +60,7 @@ class FakeStatement {
   }
 }
 
-function makeEnv(state: { acquired: boolean; batchCalls: number }): Env {
+function makeEnv(state: { acquired: boolean; batchCalls: number; existingBatch?: boolean; changeAfterAcquire?: boolean }): Env {
   return {
     APP_ORIGIN: "https://owtrackers.example",
     DB: {
