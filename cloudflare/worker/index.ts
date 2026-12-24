@@ -18,6 +18,7 @@ import { digestDataMutationRequest, isValidDataMutationOperationId, saltedMutati
 import { buildUserProjectAssignmentStatements, type UserProjectAssignmentRow } from "./user-project-assignments";
 import { buildExcelUserImportPlan, type ExcelUserImportRow, type ExistingImportUser } from "./user-import";
 import { applyActiveTimerPatch, computeLivePresenceSeconds, createEmptyShiftState, parseShiftStatePayload, transitionShiftStatus, type ShiftStateForTransition } from "./shift-state";
+import { completeActiveShiftTimer } from "./shift-activity";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -2766,6 +2767,207 @@ export default {
           if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
           const message = error instanceof Error ? error.message : "";
           if (/unique|constraint/i.test(message)) return json({ error: "shift_state_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/shift/complete") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        const requestDigest = await digestDataMutationRequest([{ action: "complete-active-timer" }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+
+        const shiftRow = await env.DB.prepare(
+          "SELECT payload, updated_at FROM app_records WHERE collection = 'shift_states' AND record_id = ? AND owner_user_id = ?"
+        ).bind(actor.id, actor.id).first<{ payload: string; updated_at: string }>();
+        if (!shiftRow) return json({ error: "active_timer_not_found" }, 409);
+        let currentShift: ShiftStateForTransition;
+        try {
+          currentShift = parseShiftStatePayload(shiftRow.payload, actor.id);
+        } catch {
+          return json({ error: "invalid_shift_state" }, 500);
+        }
+        if (!currentShift.activeTimer) return json({ error: "active_timer_not_found" }, 409);
+
+        let profile: Record<string, unknown>;
+        try {
+          profile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("INVALID_PROFILE");
+        } catch {
+          return json({ error: "invalid_user_profile" }, 500);
+        }
+        const previousUserUpdatedAt = Date.parse(actor.updated_at);
+        const previousShiftUpdatedAt = Date.parse(shiftRow.updated_at);
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousUserUpdatedAt) ? previousUserUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousShiftUpdatedAt) ? previousShiftUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const todayYmd = now.slice(0, 10);
+        const dailyActivityCount = await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM app_records WHERE collection = 'activities' AND owner_user_id = ? AND json_extract(payload, '$.type') = 'traitement' AND substr(json_extract(payload, '$.startedAt'), 1, 10) = ?"
+        ).bind(actor.id, todayYmd).first<{ count: number }>();
+        let completionPlan;
+        try {
+          const qualityRecordId = currentShift.activeTimer.type === "traitement"
+            ? "qc_" + hex(crypto.getRandomValues(new Uint8Array(16))) : "qc_unused";
+          completionPlan = completeActiveShiftTimer(
+            currentShift,
+            { id: actor.id, fullName: actor.full_name, profile },
+            now,
+            Number(dailyActivityCount?.count ?? 0),
+            qualityRecordId,
+          );
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "";
+          return json({ error: code || "invalid_timer_completion" }, 400);
+        }
+
+        const updatedProfile = {
+          ...profile,
+          status: "present",
+          dossiersToday: completionPlan.dossiersToday,
+          presenceSecondsToday: completionPlan.shiftState.presenceSecondsBase,
+          productiveSecondsToday: completionPlan.shiftState.productiveSecondsBase,
+          pauseSecondsToday: completionPlan.shiftState.pauseSecondsBase,
+        };
+        const responseBody = {
+          activity: completionPlan.activity,
+          qualityRecord: completionPlan.qualityRecord,
+          shiftState: completionPlan.shiftState,
+          dossiersToday: completionPlan.dossiersToday,
+        };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'activities', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(String(completionPlan.activity.id), actor.id, JSON.stringify(completionPlan.activity),
+            now, now, actor.id, actor.id, actor.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        if (completionPlan.qualityRecord) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'quality_records', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(String(completionPlan.qualityRecord.id), actor.id, JSON.stringify(completionPlan.qualityRecord),
+            now, now, actor.id, actor.id, actor.updated_at));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+        }
+        statements.push(
+          env.DB.prepare(`
+            INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by)
+            SELECT 'shift_states', ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?)
+              AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))
+            ON CONFLICT(collection, record_id) DO UPDATE SET
+              payload = excluded.payload, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+            WHERE app_records.owner_user_id = excluded.owner_user_id
+              AND app_records.updated_at = ?
+              AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))
+          `).bind(actor.id, actor.id, JSON.stringify(completionPlan.shiftState), now, now, actor.id,
+            actor.id, actor.updated_at, shiftRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "UPDATE users SET profile_json = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(updatedProfile), now, actor.id, actor.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        );
+
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("SHIFT_COMPLETION_BATCH_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "timer_completion_conflict" }, 409);
           throw error;
         }
         return json(responseBody);
