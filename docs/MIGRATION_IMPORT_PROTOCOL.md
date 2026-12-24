@@ -15,6 +15,12 @@ Ce document décrit la cible de l'import Cloudflare. **Les routes d'import ne so
 9. Tant qu'un lot est `running` ou `failed`, le bootstrap métier renvoie `503 migration_in_progress` : aucun poste ne peut lire un état partiel. L'accès reprend uniquement après reprise complète ou rollback vérifié.
 9. L'import n'efface jamais le localStorage. Le basculement du frontend ne sera envisagé qu'après vérification de la cohérence du bootstrap Cloudflare et des données sur plusieurs sessions/appareils.
 
+## Verrouillage des écritures existantes
+
+Le Worker refuse désormais les opérations administratives d'écriture lorsque le lot est `running` ou `failed` : création et modification de comptes, modification des permissions superviseur et de l'accès planning, ainsi que l'initialisation. Les lectures administratives restent disponibles pour diagnostiquer la situation. Les connexions restent possibles afin que l'administrateur puisse reprendre l'import ; une mise à niveau opportuniste d'un ancien hash de mot de passe est différée pendant le blocage.
+
+Ce contrôle préliminaire protège les routes existantes tant qu'aucune route de préparation d'import n'est exposée. Lors de l'implémentation de la préparation et des mutations, les contrôles devront aussi être intégrés aux instructions SQL atomiques elles-mêmes afin d'empêcher une course entre une écriture déjà commencée et l'ouverture d'un lot d'import. Aucun endpoint d'import ne doit être activé avant cette garantie.
+
 ## Cycle cible
 
 - **Prévisualiser** : envoyer la sauvegarde à /api/migration/preview. Le serveur valide l'enveloppe, les identifiants, les comptes, les relations et les collisions.
