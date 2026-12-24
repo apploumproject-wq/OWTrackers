@@ -6,6 +6,9 @@ import { remapMigrationUserIds } from "./migration-remap";
 import { buildMigrationImportPlan } from "./migration-import-plan";
 import { buildMigrationImportManifest } from "./migration-import-manifest";
 import { acquireMigrationBatch } from "./migration-import-acquire";
+import { verifyMigrationChunk } from "./migration-import-manifest";
+import { applyImportChunkIdempotently } from "./migration-import-write";
+import { finalizeMigrationBatch } from "./migration-import-finalize";
 import { validateMigrationRelations } from "./migration-relations";
 import { hasBlockingMigration } from "./migration-write-guard";
 interface D1Statement {
@@ -723,6 +726,115 @@ export default {
           chunkCount: manifest.chunks.length,
           countsByCollection: plan.countsByCollection,
         }, 201);
+      }
+
+
+      if (request.method === "GET" && path === "/api/migration/state") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        const batchId = url.searchParams.get("batchId") ?? "";
+        if (!batchId || batchId.length > 100) return json({ error: "invalid_batch_id" }, 400);
+        const state = await env.DB.prepare(
+          "SELECT b.status, b.source_digest, b.summary_json, s.manifest_json FROM migration_batches b LEFT JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?"
+        ).bind(batchId).first<{ status: string; source_digest: string | null; summary_json: string; manifest_json: string | null }>();
+        if (!state) return json({ error: "migration_not_found" }, 404);
+        if (!state.manifest_json) return json({ error: "migration_state_missing" }, 409);
+        let manifest: { totalRecordCount: number; chunks: Array<{ chunkKey: string; target: string; collection: string; chunkIndex: number; recordCount: number; contentDigest: string }> };
+        try { manifest = JSON.parse(state.manifest_json) as typeof manifest; }
+        catch { return json({ error: "migration_manifest_invalid" }, 500); }
+        if (!manifest || !Array.isArray(manifest.chunks) || !Number.isSafeInteger(manifest.totalRecordCount)) {
+          return json({ error: "migration_manifest_invalid" }, 500);
+        }
+        const receipts = await env.DB.prepare(
+          "SELECT chunk_key, received_digest, record_count, imported_at FROM migration_import_chunks WHERE batch_id = ? ORDER BY chunk_key"
+        ).bind(batchId).all<{ chunk_key: string; received_digest: string; record_count: number; imported_at: string }>();
+        const receiptMap = new Map((receipts.results ?? []).map((item) => [item.chunk_key, item]));
+        const chunks = manifest.chunks.map((expected) => {
+          const receipt = receiptMap.get(expected.chunkKey);
+          const complete = Boolean(receipt && receipt.received_digest === expected.contentDigest &&
+            receipt.record_count === expected.recordCount);
+          return {
+            chunkKey: expected.chunkKey,
+            target: expected.target,
+            collection: expected.collection,
+            chunkIndex: expected.chunkIndex,
+            recordCount: expected.recordCount,
+            status: complete ? "imported" : receipt ? "conflict" : "pending",
+          };
+        });
+        const importedRecordCount = chunks.reduce((sum, item) => item.status === "imported" ? sum + item.recordCount : sum, 0);
+        return json({
+          batchId,
+          status: state.status,
+          sourceDigest: state.source_digest,
+          summary: JSON.parse(state.summary_json),
+          totalRecordCount: manifest.totalRecordCount,
+          importedRecordCount,
+          chunkCount: chunks.length,
+          importedChunkCount: chunks.filter((item) => item.status === "imported").length,
+          chunks,
+        });
+      }
+
+      if (request.method === "POST" && path === "/api/migration/chunk") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (!(request.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) {
+          return json({ error: "content_type_must_be_json" }, 415);
+        }
+        const parsed = await readJsonLimited(request, 5 * 1024 * 1024);
+        if (parsed.error || !parsed.value) {
+          return json({ error: parsed.error ?? "invalid_json" }, parsed.error === "body_too_large" ? 413 : 400);
+        }
+        const body = parsed.value;
+        const batchId = typeof body.batchId === "string" ? body.batchId : "";
+        const contentDigest = typeof body.contentDigest === "string" ? body.contentDigest : "";
+        if (!batchId || batchId.length > 100 || !/^[a-f0-9]{64}$/.test(contentDigest) ||
+            !body.chunk || typeof body.chunk !== "object" || Array.isArray(body.chunk)) {
+          return json({ error: "invalid_chunk_request" }, 400);
+        }
+        const state = await env.DB.prepare(
+          "SELECT b.status, s.manifest_json FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?"
+        ).bind(batchId).first<{ status: string; manifest_json: string }>();
+        if (!state) return json({ error: "migration_not_found" }, 404);
+        if (state.status !== "running" && state.status !== "failed") {
+          return json({ error: "migration_not_resumable", status: state.status }, 409);
+        }
+        let manifest: { chunks: Array<{ chunkKey: string; target: string; collection: string; chunkIndex: number; recordIds: string[]; recordCount: number; contentDigest: string }> };
+        try { manifest = JSON.parse(state.manifest_json) as typeof manifest; }
+        catch { return json({ error: "migration_manifest_invalid" }, 500); }
+        if (!manifest || !Array.isArray(manifest.chunks)) return json({ error: "migration_manifest_invalid" }, 500);
+        const chunk = body.chunk as Parameters<typeof verifyMigrationChunk>[0];
+        const expected = manifest.chunks.find((item) => item.chunkKey === chunk.chunkKey);
+        if (!expected || contentDigest !== expected.contentDigest ||
+            !(await verifyMigrationChunk(chunk, expected))) {
+          return json({ error: "chunk_does_not_match_manifest" }, 409);
+        }
+        const result = await applyImportChunkIdempotently(
+          env.DB,
+          batchId,
+          chunk,
+          expected.contentDigest,
+          actor.id,
+          new Date().toISOString(),
+        );
+        return json({ batchId, chunkKey: chunk.chunkKey, status: result });
+      }
+
+      if (request.method === "POST" && path === "/api/migration/finalize") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        const body = await readJson(request);
+        const batchId = typeof body?.batchId === "string" ? body.batchId : "";
+        if (!batchId || batchId.length > 100) return json({ error: "invalid_batch_id" }, 400);
+        const result = await finalizeMigrationBatch(env.DB, batchId, new Date().toISOString());
+        if (result.status === "not_found") return json({ error: "migration_not_found" }, 404);
+        if (result.status === "incomplete") return json({ error: "migration_chunks_incomplete", ...result }, 409);
+        if (result.status === "not_resumable") return json({ error: "migration_not_resumable", ...result }, 409);
+        return json({ batchId, ...result });
       }
 
       // User administration is server-side and restricted to administrators.
