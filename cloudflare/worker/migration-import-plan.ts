@@ -1,3 +1,4 @@
+import { remapMigrationUserIds } from "./migration-remap";
 export type MigrationImportTarget = "users" | "app_records" | "supervisor_permissions" | "planning_access";
 
 export interface MigrationImportRecord {
@@ -95,6 +96,10 @@ export function buildMigrationImportPlan(
   chunkSize = 25,
 ): MigrationImportPlan {
   const issues: Array<{ code: string; path: string }> = [];
+  const remapping = remapMigrationUserIds(entries, sourceToTargetUserIds);
+  issues.push(...remapping.issues.map((issue) => ({ code: issue.code, path: issue.path })));
+  const normalizedEntries = remapping.entries;
+  const mappedTargetIds = new Set(Object.values(sourceToTargetUserIds));
   if (!Number.isInteger(chunkSize) || chunkSize < 1 || chunkSize > 100) {
     return { valid: false, totalRecordCount: 0, chunks: [], countsByCollection: {}, issues: [{ code: "INVALID_CHUNK_SIZE", path: "chunkSize" }] };
   }
@@ -119,7 +124,7 @@ export function buildMigrationImportPlan(
     grouped.set(groupKey, group);
   };
 
-  const accountsValue = entries[USER_KEY];
+  const accountsValue = normalizedEntries[USER_KEY];
   if (!Array.isArray(accountsValue) || accountsValue.length === 0) {
     issues.push({ code: "ACCOUNTS_REQUIRED", path: USER_KEY });
   } else {
@@ -129,9 +134,8 @@ export function buildMigrationImportPlan(
         issues.push({ code: "INVALID_ACCOUNT", path });
         return;
       }
-      const sourceId = normalized(value.id);
-      const targetId = sourceId ? sourceToTargetUserIds[sourceId] : undefined;
-      if (!sourceId || !targetId) {
+      const targetId = normalized(value.id);
+      if (!targetId || !mappedTargetIds.has(targetId)) {
         issues.push({ code: "ACCOUNT_MAPPING_MISSING", path });
         return;
       }
@@ -181,7 +185,7 @@ export function buildMigrationImportPlan(
   }
 
   for (const [sourceKey, collection] of ARRAY_COLLECTIONS) {
-    const value = entries[sourceKey];
+    const value = normalizedEntries[sourceKey];
     if (value === undefined) continue;
     if (!Array.isArray(value)) {
       issues.push({ code: "INVALID_COLLECTION", path: sourceKey });
@@ -211,8 +215,8 @@ export function buildMigrationImportPlan(
   }
 
   const activitiesPrefix = "owtrackers_activities_v3_";
-  for (const key of Object.keys(entries).filter((item) => item.startsWith(activitiesPrefix)).sort()) {
-    const value = entries[key];
+  for (const key of Object.keys(normalizedEntries).filter((item) => item.startsWith(activitiesPrefix)).sort()) {
+    const value = normalizedEntries[key];
     if (!Array.isArray(value)) {
       issues.push({ code: "INVALID_ACTIVITIES", path: key });
       continue;
@@ -232,8 +236,8 @@ export function buildMigrationImportPlan(
   }
 
   const shiftPrefix = "owtrackers_shift_v2_";
-  for (const key of Object.keys(entries).filter((item) => item.startsWith(shiftPrefix)).sort()) {
-    const value = entries[key];
+  for (const key of Object.keys(normalizedEntries).filter((item) => item.startsWith(shiftPrefix)).sort()) {
+    const value = normalizedEntries[key];
     const ownerId = key.slice(shiftPrefix.length);
     if (!isObject(value) || typeof value.userId !== "string" || value.userId !== ownerId) {
       issues.push({ code: "INVALID_SHIFT_OWNER", path: key });
@@ -246,7 +250,7 @@ export function buildMigrationImportPlan(
     }, key);
   }
 
-  const adminConfig = entries.owtrackers_admin_config_v1;
+  const adminConfig = normalizedEntries.owtrackers_admin_config_v1;
   if (adminConfig !== undefined) {
     if (!isObject(adminConfig)) issues.push({ code: "INVALID_ADMIN_CONFIG", path: "owtrackers_admin_config_v1" });
     else add("app_records", "admin_config", {
@@ -256,7 +260,7 @@ export function buildMigrationImportPlan(
     }, "owtrackers_admin_config_v1");
   }
 
-  const companyTaskMap = entries.owtrackers_company_task_map_v1;
+  const companyTaskMap = normalizedEntries.owtrackers_company_task_map_v1;
   if (companyTaskMap !== undefined) {
     if (!isObject(companyTaskMap)) issues.push({ code: "INVALID_COMPANY_TASK_MAP", path: "owtrackers_company_task_map_v1" });
     else for (const [companyId, taskIds] of Object.entries(companyTaskMap).sort(([a], [b]) => a.localeCompare(b))) {
@@ -272,7 +276,7 @@ export function buildMigrationImportPlan(
     }
   }
 
-  const dayCounts = entries.owtrackers_planning_day_counts_v1;
+  const dayCounts = normalizedEntries.owtrackers_planning_day_counts_v1;
   if (dayCounts !== undefined) {
     if (!isObject(dayCounts)) issues.push({ code: "INVALID_PLANNING_DAY_COUNTS", path: "owtrackers_planning_day_counts_v1" });
     else for (const [date, count] of Object.entries(dayCounts).sort(([a], [b]) => a.localeCompare(b))) {
@@ -288,7 +292,7 @@ export function buildMigrationImportPlan(
     }
   }
 
-  const supervisorPermissions = entries.owtrackers_supervisor_perms_v1;
+  const supervisorPermissions = normalizedEntries.owtrackers_supervisor_perms_v1;
   if (supervisorPermissions !== undefined) {
     if (!Array.isArray(supervisorPermissions) ||
         supervisorPermissions.some((permission) => typeof permission !== "string" || !SUPERVISOR_PERMISSIONS.includes(permission as typeof SUPERVISOR_PERMISSIONS[number])) ||
@@ -305,15 +309,15 @@ export function buildMigrationImportPlan(
     }
   }
 
-  const planningAccess = entries.owtrackers_planning_access_users_v1;
+  const planningAccess = normalizedEntries.owtrackers_planning_access_users_v1;
   if (planningAccess !== undefined) {
     if (!Array.isArray(planningAccess) || planningAccess.some((id) => typeof id !== "string" || !id) ||
         new Set(planningAccess).size !== planningAccess.length) {
       issues.push({ code: "INVALID_PLANNING_ACCESS", path: "owtrackers_planning_access_users_v1" });
     } else {
       planningAccess.forEach((sourceId, index) => {
-        const targetId = sourceToTargetUserIds[sourceId as string];
-        if (!targetId) {
+        const targetId = sourceId as string;
+        if (!mappedTargetIds.has(targetId)) {
           issues.push({ code: "PLANNING_ACCESS_USER_UNMAPPED", path: "owtrackers_planning_access_users_v1[" + index + "]" });
           return;
         }
