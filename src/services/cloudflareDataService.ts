@@ -175,11 +175,14 @@ export const cloudflareDataService = {
     return result;
   },
 
-  async mutate(operations: readonly CloudflareDataMutationOperation[]): Promise<CloudflareDataMutationResult[]> {
+  async mutate(operationId: string, operations: readonly CloudflareDataMutationOperation[]): Promise<CloudflareDataMutationResult[]> {
+    if (!/^[A-Za-z0-9._:-]{16,128}$/.test(operationId)) {
+      throw new CloudflareDataError("L’identifiant de reprise est invalide.", 400, "invalid_operation_id");
+    }
     if (!operations.length || operations.length > 25) {
       throw new CloudflareDataError("Le lot de modifications est invalide.", 400, "invalid_mutation_batch");
     }
-    const result = await postJson<unknown>("/data/mutations", { operations });
+    const result = await postJson<unknown>("/data/mutations", { operationId, operations });
     if (!isMutationResults(result, operations.length)) {
       throw new CloudflareDataError("La réponse de modification est invalide.", 502, "invalid_mutation_response");
     }
