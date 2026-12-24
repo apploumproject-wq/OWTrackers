@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { buildMigrationImportManifest } from "../cloudflare/worker/migration-import-manifest";
 import { buildMigrationImportPlan } from "../cloudflare/worker/migration-import-plan";
 
@@ -179,14 +180,51 @@ async function main() {
 
   const retryPrepare = await api("/api/migration/prepare", "POST", prepareBody, cookie);
   assert.equal(retryPrepare.response.status, 201, JSON.stringify(retryPrepare.data));
-  assert.notEqual(retryPrepare.data.batchId, batchId);
-  const emptyRollback = await api("/api/migration/rollback", "POST", {
-    batchId: retryPrepare.data.batchId,
+  const retryBatchId = retryPrepare.data.batchId as string;
+  assert.notEqual(retryBatchId, batchId);
+
+  const retryPlan = buildMigrationImportPlan(backup.entries, retryPrepare.data.userMapping, new Set(retryPrepare.data.newUserTargetIds));
+  assert.equal(retryPlan.valid, true, JSON.stringify(retryPlan.issues));
+  const retryManifest = await buildMigrationImportManifest(retryPlan, preview.digest);
+  for (const chunk of retryPlan.chunks) {
+    const descriptor = retryManifest.chunks.find((item) => item.chunkKey === chunk.chunkKey);
+    assert.ok(descriptor);
+    const uploaded = await api("/api/migration/chunk", "POST", {
+      batchId: retryBatchId,
+      chunk,
+      contentDigest: descriptor.contentDigest,
+    }, cookie);
+    assert.equal(uploaded.response.status, 200, JSON.stringify(uploaded.data));
+  }
+  const retryFinalized = await api("/api/migration/finalize", "POST", { batchId: retryBatchId }, cookie);
+  assert.equal(retryFinalized.response.status, 200, JSON.stringify(retryFinalized.data));
+
+  // Mutate an imported row through the local D1 CLI. Rollback must reject the
+  // whole batch and preserve every row rather than partially deleting it.
+  execFileSync("npx", [
+    "--yes", "wrangler@4", "d1", "execute", "owtrackers-test", "--local",
+    "--config", "cloudflare/wrangler.test.toml",
+    "--command",
+    "UPDATE app_records SET payload = json_set(payload, '$.name', 'Changed after import') WHERE collection = 'companies' AND record_id = 'company-1'",
+  ], { stdio: "pipe" });
+
+  const refusedRollback = await api("/api/migration/rollback", "POST", {
+    batchId: retryBatchId,
     backup,
     sourceDigest: preview.digest,
   }, cookie);
-  assert.equal(emptyRollback.response.status, 200, JSON.stringify(emptyRollback.data));
-  assert.equal(emptyRollback.data.status, "rolled_back");
+  assert.equal(refusedRollback.response.status, 409, JSON.stringify(refusedRollback.data));
+  assert.equal(refusedRollback.data.error, "rollback_precondition_failed");
+
+  const preservedBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  assert.equal(preservedBootstrap.response.status, 200, JSON.stringify(preservedBootstrap.data));
+  assert.equal(preservedBootstrap.data.data.companies.length, 1);
+  assert.equal(preservedBootstrap.data.data.companies[0].name, "Changed after import");
+  assert.equal(preservedBootstrap.data.users.length, 2);
+
+  const preservedState = await api("/api/migration/state?batchId=" + encodeURIComponent(retryBatchId), "GET", undefined, cookie);
+  assert.equal(preservedState.response.status, 200);
+  assert.equal(preservedState.data.status, "completed");
 
   console.log("Local D1 migration integration checks passed.");
 }
