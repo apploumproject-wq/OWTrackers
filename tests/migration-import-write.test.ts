@@ -1,23 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildImportChunkStatements } from "../cloudflare/worker/migration-import-write";
+import { applyImportChunkIdempotently, buildImportChunkStatements } from "../cloudflare/worker/migration-import-write";
 import type { MigrationImportChunk } from "../cloudflare/worker/migration-import-plan";
 
-function fakeDb() {
+function fakeDb(receipt: { received_digest: string; record_count: number } | null = null) {
   const captured: Array<{ sql: string; values: unknown[] }> = [];
-  return {
-    captured,
-    db: {
-      prepare(sql: string) {
-        return {
-          bind(...values: unknown[]) {
-            captured.push({ sql, values });
-            return { bind() { throw new Error("unexpected rebind"); } };
-          },
-        };
-      },
+  let batchCalls = 0;
+  const db = {
+    prepare(sql: string) {
+      return {
+        bind(...values: unknown[]) {
+          captured.push({ sql, values });
+          return {
+            bind() { throw new Error("unexpected rebind"); },
+            async first<T>() {
+              if (sql.includes("SELECT received_digest")) return receipt as T | null;
+              return null;
+            },
+          };
+        },
+      };
+    },
+    async batch() {
+      batchCalls += 1;
+      return [];
     },
   };
+  return { captured, db, get batchCalls() { return batchCalls; } };
 }
 
 const digest = "a".repeat(64);
@@ -154,4 +163,60 @@ test("accepts a correctly formatted PBKDF2 account hash", () => {
   };
   buildImportChunkStatements(db, "batch-1", chunk, digest, "admin-1", "2026-01-01T00:00:00.000Z");
   assert.equal(captured[0].values.includes(pbkdf2Hash), true);
+});
+
+
+test("identical chunk retry is acknowledged without writing again", async () => {
+  const { db, batchCalls } = fakeDb({ received_digest: digest, record_count: 1 });
+  const result = await applyImportChunkIdempotently(
+    db, "batch-1", base, digest, "admin-1", "2026-01-01T00:00:00.000Z",
+  );
+  assert.equal(result, "already_imported");
+  assert.equal(batchCalls, 0);
+});
+
+test("chunk retry with a different digest is rejected", async () => {
+  const { db, batchCalls } = fakeDb({ received_digest: "b".repeat(64), record_count: 1 });
+  await assert.rejects(
+    () => applyImportChunkIdempotently(db, "batch-1", base, digest, "admin-1", "2026-01-01T00:00:00.000Z"),
+    /CHUNK_RECEIPT_CONFLICT/,
+  );
+  assert.equal(batchCalls, 0);
+});
+
+test("new chunk is committed with its receipt in one D1 batch", async () => {
+  const { db, batchCalls } = fakeDb();
+  const result = await applyImportChunkIdempotently(
+    db, "batch-1", base, digest, "admin-1", "2026-01-01T00:00:00.000Z",
+  );
+  assert.equal(result, "imported");
+  assert.equal(batchCalls, 1);
+});
+
+test("concurrent identical retry recognizes the winner's durable receipt", async () => {
+  let receipt: { received_digest: string; record_count: number } | null = null;
+  let batchCalls = 0;
+  const db = {
+    prepare(sql: string) {
+      return {
+        bind() {
+          return {
+            async first<T>() {
+              return (sql.includes("SELECT received_digest") ? receipt : null) as T | null;
+            },
+          };
+        },
+      };
+    },
+    async batch() {
+      batchCalls += 1;
+      receipt = { received_digest: digest, record_count: 1 };
+      throw new Error("unique receipt already inserted by concurrent request");
+    },
+  };
+  const result = await applyImportChunkIdempotently(
+    db, "batch-1", base, digest, "admin-1", "2026-01-01T00:00:00.000Z",
+  );
+  assert.equal(result, "already_imported");
+  assert.equal(batchCalls, 1);
 });
