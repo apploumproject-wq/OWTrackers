@@ -227,3 +227,20 @@ test("migration import client resumes already acknowledged chunks without upload
     globalThis.fetch = originalFetch;
   }
 });
+
+test("migration client requires explicit primary administrator confirmation before any request", async () => {
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareMigrationService.importBackup(importBackup, importPreview, false),
+      /confirmation explicite/,
+    );
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
