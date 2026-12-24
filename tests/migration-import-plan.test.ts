@@ -111,3 +111,20 @@ test("preserves and imports manual planning rows with their human-readable field
   assert.equal(row?.payload.employeeName, "Agent One");
   assert.equal(row?.payload.updatedByName, "Manager");
 });
+
+test("normalizes global settings into stable, reversible bootstrap records", () => {
+  const plan = buildMigrationImportPlan(backup(), mapping, newUsers);
+  assert.equal(plan.valid, true, JSON.stringify(plan.issues));
+
+  const globalConfig = plan.chunks.find((chunk) => chunk.collection === "admin_config")?.records[0];
+  assert.equal(globalConfig?.recordId, "__global__");
+  assert.equal(globalConfig?.payload.lunchBreakMinutes, 60);
+
+  const companyTasks = plan.chunks.find((chunk) => chunk.collection === "company_task_map")?.records[0];
+  assert.equal(companyTasks?.recordId, "company-1");
+  assert.deepEqual(companyTasks?.payload.taskIds, ["task-1"]);
+
+  const dayCount = plan.chunks.find((chunk) => chunk.collection === "planning_day_counts")?.records[0];
+  assert.equal(dayCount?.recordId, "2026-12-24");
+  assert.equal(dayCount?.payload.count, 10);
+});
