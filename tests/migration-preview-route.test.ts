@@ -52,7 +52,7 @@ test("server migration preview reports account matches without writing or replac
         { id: "local-agent", username: "agent.one", matricule: "AG-001", email: "one@example.test", fullName: "Agent One", role: "employee", isPrimaryAdmin: false, passwordHash: "c".repeat(32) + "$" + "d".repeat(64) },
       ],
       owtrackers_teams_v2: [{ id: "team-1", name: "Team 1", supervisorId: "local-admin" }],
-      owtrackers_schedules_v2: [{ id: "schedule-1", userId: "local-agent", teamId: "team-1" }],
+      owtrackers_schedules_v2: [{ userId: "local-agent", employeeName: "Agent One", matricule: "AG-001", teamId: "team-1", teamName: "Team 1", plannedStart: "08:30", plannedEnd: "17:30", restDays: [], isCustom: false }],
       owtrackers_supervisor_perms_v1: ["manage:quality", "approve:outings"],
       owtrackers_planning_access_users_v1: ["local-agent"],
       owtrackers_planning_day_counts_v1: { "2026-12-24": 10 },
