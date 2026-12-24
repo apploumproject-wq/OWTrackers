@@ -47,5 +47,5 @@ test("admin has full data access", () => {
 test("restricted roles cannot access unowned or unassigned records", () => {
   const scope = resolveDataScope({ id: "emp-a", role: "employee", teamId: "team-a" }, accounts, teams);
   assert.equal(canAccessScopedRecord(scope, {}), false);
-  assert.equal(canAccessScopedRecord(scope, { teamId: "team-a" }), true);
+  assert.equal(canAccessScopedRecord(scope, { teamId: "team-a" }), false);
 });
