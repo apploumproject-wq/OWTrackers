@@ -306,10 +306,10 @@ export default {
       }
 
       if (request.method === "POST" && path === "/api/auth/setup") {
-        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
         if (!env.SETUP_SECRET || !constantTimeEqual(request.headers.get("x-owtrackers-setup-key") ?? "", env.SETUP_SECRET)) {
           return json({ error: "setup_not_authorized" }, 403);
         }
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
         const body = await readJson(request);
         if (!body) return json({ error: "invalid_json" }, 400);
         const username = typeof body.username === "string" ? body.username.trim() : "";
@@ -391,7 +391,7 @@ export default {
           return json({ error: account.account_status === "archive" ? "Ce compte est archivé. Contactez un administrateur." : "Ce compte est désactivé. Contactez un administrateur." }, 403);
         }
         await env.DB.prepare("DELETE FROM login_attempts WHERE attempt_key = ?").bind(attemptKey).run();
-        if (!isCurrentHash) {
+        if (!isCurrentHash && !(await hasBlockingMigration(env.DB))) {
           const upgradedHash = await hashPassword(password);
           await env.DB.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
             .bind(upgradedHash, new Date().toISOString(), account.id).run();
