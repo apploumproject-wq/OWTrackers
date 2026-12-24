@@ -83,12 +83,13 @@ function jsonRows(records: RollbackRecord[], target: MigrationImportTarget): str
 export async function rollbackMigrationBatch(
   db: RollbackDatabase,
   batchId: string,
-  actorId: string,
+  importedById: string,
+  rollbackActorId: string,
   receipts: RollbackReceipt[],
   records: RollbackRecord[],
   rolledBackAt: string,
 ): Promise<MigrationRollbackResult> {
-  if (!batchId.trim() || !actorId.trim() || !validTimestamp(rolledBackAt)) {
+  if (!batchId.trim() || !importedById.trim() || !rollbackActorId.trim() || !validTimestamp(rolledBackAt)) {
     throw new Error("INVALID_MIGRATION_ROLLBACK_REQUEST");
   }
 
@@ -239,12 +240,12 @@ export async function rollbackMigrationBatch(
            )
          )`,
     ).bind(
-      batchId, receiptsJson, receiptsJson, appJson, actorId, appCount,
-      usersJson, usersCount, permissionsJson, actorId, permissionsCount,
-      planningJson, actorId, planningCount,
-      usersJson, usersJson, appJson, actorId,
+      batchId, receiptsJson, receiptsJson, appJson, importedById, appCount,
+      usersJson, usersCount, permissionsJson, importedById, permissionsCount,
+      planningJson, importedById, planningCount,
+      usersJson, usersJson, appJson, importedById,
       usersJson, usersJson, usersJson,
-      usersJson, appJson, actorId, usersJson, usersJson,
+      usersJson, appJson, importedById, usersJson, usersJson,
     ),
     db.prepare(
       `DELETE FROM app_records
@@ -310,7 +311,7 @@ export async function rollbackMigrationBatch(
     db.prepare(
       "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) SELECT ?, ?, 'migration.rollback', 'migration_batch', ?, ?, ? WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status = 'rolled_back') AND NOT EXISTS (SELECT 1 FROM audit_logs WHERE action = 'migration.rollback' AND target_id = ?)",
     ).bind(
-      "aud_" + batchId.slice(0, 32), actorId, batchId,
+      "aud_" + batchId.slice(0, 32), rollbackActorId, batchId,
       JSON.stringify({ status: "rolled_back", receiptCount: receipts.length, recordCount: records.length }),
       rolledBackAt, batchId, batchId,
     ),
