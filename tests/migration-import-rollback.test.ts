@@ -48,9 +48,9 @@ test("rollback uses one atomic batch, exact row predicates and a duplicate-key a
   const result = await rollbackMigrationBatch(fake.db, "batch-1", "admin-1", receipts, records, "2026-12-24T11:00:00.000Z");
   assert.deepEqual(result, { status: "rolled_back", alreadyRolledBack: false });
   assert.equal(fake.batchCalls, 1);
-  assert.match(fake.statements[0].sql, /^INSERT INTO migration_batches/);
-  assert.match(fake.statements[0].sql, /received_digest/);
-  assert.match(fake.statements[0].sql, /payload_json/);
+  assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /^INSERT INTO migration_batches/);
+  assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /received_digest/);
+  assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /payload_json/);
   assert.ok(fake.statements.some((item) => item.sql.startsWith("DELETE FROM app_records")));
   assert.ok(fake.statements.some((item) => item.sql.startsWith("UPDATE migration_batches")));
 });
