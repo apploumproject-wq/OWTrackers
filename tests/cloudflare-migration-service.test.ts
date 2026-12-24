@@ -134,6 +134,17 @@ const importPreview = {
   },
 };
 
+const resumePreview = {
+  ...importPreview,
+  accountReconciliation: {
+    ...importPreview.accountReconciliation,
+    items: [
+      importPreview.accountReconciliation.items[0],
+      { sourceUserId: "local-agent", targetUserId: "local-agent", status: "match_existing" as const, reason: "created by earlier chunk", passwordStrategy: "preserve_destination" as const },
+    ],
+  },
+};
+
 test("migration import client prepares, resumes state, uploads chunks sequentially and finalizes", async () => {
   const calls: Array<{ url: string; method: string; body?: any }> = [];
   const progress: number[] = [];
@@ -227,7 +238,7 @@ test("migration import client resumes already acknowledged chunks without upload
     throw new Error("Unexpected request: " + url);
   }) as typeof fetch;
   try {
-    const result = await cloudflareMigrationService.importBackup(importBackup, importPreview, true);
+    const result = await cloudflareMigrationService.importBackup(importBackup, resumePreview, true);
     assert.deepEqual(result, { batchId: "batch-1", alreadyCompleted: false });
     assert.equal(urls.filter((url) => url === "/api/migration/chunk").length, 1);
   } finally {
