@@ -181,7 +181,15 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
           ? "Cette donnée a été modifiée ailleurs. Rechargez-la avant de réessayer."
           : code === "forbidden" || code === "forbidden_admin_config_mutation"
             ? "Vous n’avez pas les droits nécessaires pour cette modification."
-            : typeof body.message === "string" ? body.message : code;
+            : code === "active_timer_already_exists"
+              ? "Une minuterie est déjà en cours."
+              : code === "active_timer_not_found"
+                ? "Aucune minuterie active à modifier ou terminer."
+                : code === "pause_slot_already_used"
+                  ? "Ce créneau de pause a déjà été utilisé aujourd'hui."
+                  : code === "leave_period_conflict"
+                    ? "Cette période chevauche un congé déjà validé."
+                    : typeof body.message === "string" ? body.message : code;
     throw new CloudflareDataError(message, response.status, code);
   }
 
