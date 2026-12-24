@@ -16,6 +16,7 @@ export interface BootstrapActor {
   permissions: ReadonlySet<string>;
   planningAllowed: boolean;
   accessibleProjectIds: ReadonlySet<string>;
+  qualityProjectIds: ReadonlySet<string>;
   accounts: readonly BootstrapAccount[];
 }
 
@@ -47,6 +48,7 @@ export function resolveAccessibleProjectIds(
   projects: readonly unknown[],
   accounts: readonly BootstrapAccount[],
   teams: readonly { id: string; supervisorId: string }[],
+  activeSupervisorProjectsOnly = false,
 ): ReadonlySet<string> {
   const account = accounts.find((item) => item.id === actor.id && item.accountStatus === "actif");
   if (!account) return new Set();
@@ -79,6 +81,7 @@ export function resolveAccessibleProjectIds(
     (Boolean(employee.teamId && supervisedTeamIds.has(employee.teamId)) || employee.supervisorId === actor.id)
   );
   return new Set(validProjects.filter((project) => {
+    if (activeSupervisorProjectsOnly && project.active !== true) return false;
     const assignedTeam = Array.isArray(project.assignedTeamIds) &&
       project.assignedTeamIds.some((teamId) => supervisedTeamIds.has(String(teamId)));
     return assignedTeam || isAssigned(account, project) ||
@@ -171,7 +174,7 @@ export function filterBootstrapCollection(
       if (!actor.permissions.has("manage:quality")) return [];
       return rows.filter((value) => {
         const row = object(value)!;
-        return Boolean(row.projectId && actor.accessibleProjectIds.has(String(row.projectId)));
+        return Boolean(row.projectId && actor.qualityProjectIds.has(String(row.projectId)));
       });
 
     case "projects":
