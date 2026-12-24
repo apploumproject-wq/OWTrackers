@@ -14,6 +14,7 @@ import { stableJson } from "./migration-import-manifest";
 import { validateMigrationRelations } from "./migration-relations";
 import { hasBlockingMigration } from "./migration-write-guard";
 import { buildGlobalDataMutationStatements, type DataMutationRequest, type ExistingDataMutationRecord } from "./data-mutations";
+import { digestDataMutationRequest, isValidDataMutationOperationId } from "./data-mutation-idempotency";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -1424,11 +1425,30 @@ export default {
 
         const parsed = await readJsonLimited(request, 5 * 1024 * 1024);
         if (parsed.error) return json({ error: parsed.error }, parsed.error === "body_too_large" ? 413 : 400);
+        const operationId = parsed.value?.operationId;
+        if (!isValidDataMutationOperationId(operationId)) {
+          return json({ error: "invalid_operation_id" }, 400);
+        }
         const operationsValue = parsed.value?.operations;
         if (!Array.isArray(operationsValue) || !operationsValue.length || operationsValue.length > 25) {
           return json({ error: "invalid_mutation_batch" }, 400);
         }
         const operations = operationsValue as DataMutationRequest[];
+        const requestDigest = await digestDataMutationRequest(operations);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
         const existingRecords = new Map<string, ExistingDataMutationRecord | null>();
 
         for (const operation of operations) {
@@ -1477,6 +1497,22 @@ export default {
           return json({ error: code.toLowerCase() }, status);
         }
 
+        const responseBody = { results: built.results };
+        built.statements.push(env.DB.prepare(
+          "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+        ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now));
+        built.statements.push(env.DB.prepare(`
+          INSERT INTO users (
+            id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          )
+          SELECT id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+        `).bind());
+
         try {
           const results = await env.DB.batch(built.statements);
           if (results.some((result) => Boolean(result && typeof result === "object" &&
@@ -1484,6 +1520,20 @@ export default {
             throw new Error("DATA_MUTATION_BATCH_FAILED");
           }
         } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
           if (await hasBlockingMigration(env.DB)) {
             return json({ error: "migration_in_progress" }, 503);
           }
@@ -1494,7 +1544,7 @@ export default {
           throw error;
         }
 
-        return json({ results: built.results });
+        return json(responseBody);
       }
 
       if (path.startsWith("/api/access/")) {
