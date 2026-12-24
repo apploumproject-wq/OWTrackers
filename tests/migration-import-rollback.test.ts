@@ -55,6 +55,10 @@ test("rollback uses one atomic batch, exact row predicates and a duplicate-key a
   assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /audit_logs/);
   assert.ok(fake.statements.some((item) => item.sql.startsWith("DELETE FROM app_records")));
   assert.ok(fake.statements.some((item) => item.sql.startsWith("UPDATE migration_batches")));
+  const precondition = fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"));
+  const rollbackAudit = fake.statements.find((item) => item.sql.startsWith("INSERT INTO audit_logs"));
+  assert.equal(precondition?.values[4], "importer-1");
+  assert.equal(rollbackAudit?.values[1], "rollback-admin");
 });
 
 test("rollback refuses invalid timestamps, receipt digests and mismatched record counts", async () => {
