@@ -1449,7 +1449,12 @@ export default {
           existingRecords.set(identity, existing);
         }
 
-        const now = new Date().toISOString();
+        const previousVersions = [...existingRecords.values()]
+          .filter((record): record is ExistingDataMutationRecord => record !== null)
+          .map((record) => Date.parse(record.updated_at))
+          .filter((timestamp) => Number.isFinite(timestamp));
+        const latestPreviousVersion = previousVersions.length ? Math.max(...previousVersions) : 0;
+        const now = new Date(Math.max(Date.now(), latestPreviousVersion + 1)).toISOString();
         const auditIds = operations.map(() => "aud_" + crypto.randomUUID());
         let built: ReturnType<typeof buildGlobalDataMutationStatements>;
         try {
