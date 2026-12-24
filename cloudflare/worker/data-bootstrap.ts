@@ -144,11 +144,17 @@ export function filterBootstrapCollection(
 
     case "leaves":
       if (all) return rows;
+      if (actor.role === "employee") {
+        return rows.filter((value) => object(value)?.employeeId === actor.id);
+      }
       if (actor.role !== "supervisor" || !actor.permissions.has("manage:leaves")) return [];
       return rows.filter((value) => ownerIsVisible(actor, object(value)?.employeeId));
 
     case "correction_requests":
       if (all) return rows;
+      if (actor.role === "employee") {
+        return rows.filter((value) => object(value)?.employeeId === actor.id);
+      }
       if (actor.role !== "supervisor" || !actor.permissions.has("manage:quality")) return [];
       return rows.filter((value) => ownerIsVisible(actor, object(value)?.employeeId));
 
