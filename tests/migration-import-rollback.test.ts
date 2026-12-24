@@ -51,6 +51,8 @@ test("rollback uses one atomic batch, exact row predicates and a duplicate-key a
   assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /^INSERT INTO migration_batches/);
   assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /received_digest/);
   assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /payload_json/);
+  assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /json_tree/);
+  assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /audit_logs/);
   assert.ok(fake.statements.some((item) => item.sql.startsWith("DELETE FROM app_records")));
   assert.ok(fake.statements.some((item) => item.sql.startsWith("UPDATE migration_batches")));
 });
