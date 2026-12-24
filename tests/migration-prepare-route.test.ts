@@ -33,8 +33,9 @@ const backup = {
 const digest = createHash("sha256").update(JSON.stringify(backup)).digest("hex");
 
 class FakeStatement {
+  private values: unknown[] = [];
   constructor(private readonly query: string, private readonly state: { acquired: boolean; existingBatch?: boolean }) {}
-  bind(..._values: unknown[]): this { return this; }
+  bind(...values: unknown[]): this { this.values = values; return this; }
   async first<T>(): Promise<T | null> {
     if (this.query.includes("FROM sessions s JOIN users u")) return actor as T;
     if (this.query.includes("SELECT id, status FROM migration_batches WHERE source_digest")) {
@@ -42,7 +43,7 @@ class FakeStatement {
     }
     if (this.query.includes("LEFT JOIN migration_import_state")) {
       return this.state.acquired
-        ? { id: "migration-test", status: "running", batch_id: "migration-test" } as T
+        ? { id: String(this.values[0]), status: "running", batch_id: String(this.values[0]) } as T
         : null;
     }
     return null;
