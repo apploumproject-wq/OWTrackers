@@ -38,6 +38,9 @@ export interface CloudflareMigrationPreview {
     errors: string[];
     warnings: string[];
   };
+  remappingPlan: { valid: boolean; remappedUserCount: number; issues: Array<{ code: string; path: string }>; primaryAdminMappingRequiresConfirmation: boolean };
+  relationshipReport: { valid: boolean; checkedReferenceCount: number; issues: Array<{ code: string; path: string }> };
+  importPlan: { valid: boolean; totalRecordCount: number; countsByCollection: Record<string, number>; issues: Array<{ code: string; path: string }> };
   warnings: string[];
 }
 
@@ -63,9 +66,15 @@ function isPreviewResponse(value: unknown): value is CloudflareMigrationPreview 
       !Array.isArray(result.errors) || !Array.isArray(result.warnings) ||
       !reconciliation || typeof reconciliation !== "object" || Array.isArray(reconciliation)) return false;
   const plan = reconciliation as Record<string, unknown>;
+  const remapping = result.remappingPlan as Record<string, unknown> | undefined;
+  const relationships = result.relationshipReport as Record<string, unknown> | undefined;
+  const importPlan = result.importPlan as Record<string, unknown> | undefined;
   return typeof plan.safeToPrepare === "boolean" &&
     typeof plan.requiresPrimaryAdminConfirmation === "boolean" &&
-    Array.isArray(plan.items) && Array.isArray(plan.errors) && Array.isArray(plan.warnings);
+    Array.isArray(plan.items) && Array.isArray(plan.errors) && Array.isArray(plan.warnings) &&
+    Boolean(remapping && typeof remapping.valid === "boolean" && Array.isArray(remapping.issues)) &&
+    Boolean(relationships && typeof relationships.valid === "boolean" && Array.isArray(relationships.issues)) &&
+    Boolean(importPlan && typeof importPlan.valid === "boolean" && Array.isArray(importPlan.issues));
 }
 
 
