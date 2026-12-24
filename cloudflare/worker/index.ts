@@ -4402,6 +4402,7 @@ export default {
         const dateYmd = body.dateYmd;
         if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
         if (typeof dateYmd !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateYmd) ||
+            !Number.isFinite(Date.parse(dateYmd + "T00:00:00.000Z")) ||
             new Date(dateYmd + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateYmd) {
           return json({ error: "invalid_planning_date" }, 400);
         }
@@ -4543,6 +4544,7 @@ export default {
         const slotIndex = body.slotIndex;
         if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
         if (typeof dateYmd !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateYmd) ||
+            !Number.isFinite(Date.parse(dateYmd + "T00:00:00.000Z")) ||
             new Date(dateYmd + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateYmd ||
             !Number.isSafeInteger(slotIndex) || Number(slotIndex) < 0 || Number(slotIndex) > 500) {
           return json({ error: "invalid_planning_row" }, 400);
@@ -4636,17 +4638,6 @@ export default {
           statements.push(env.DB.prepare(
             "UPDATE app_records SET payload = json_set(payload, '$.slotIndex', json_extract(payload, '$.slotIndex') - 1), updated_at = ?, updated_by = ? WHERE collection = 'planning_manual_rows' AND owner_user_id IS NULL AND json_extract(payload, '$.dateYmd') = ? AND json_extract(payload, '$.slotIndex') > ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
           ).bind(now, actor.id, dateYmd, slotIndex));
-          statements.push(env.DB.prepare(`
-            INSERT INTO users (
-              id, username, username_normalized, matricule, matricule_normalized,
-              email, email_normalized, full_name, role, account_status, is_primary_admin,
-              password_hash, profile_json, created_at, updated_at
-            )
-            SELECT id, username, username_normalized, matricule, matricule_normalized,
-              email, email_normalized, full_name, role, account_status, is_primary_admin,
-              password_hash, profile_json, created_at, updated_at
-            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
-          `).bind());
           const countPayload = JSON.stringify({ id: dateYmd, count: nextCount });
           statements.push(
             countRow
