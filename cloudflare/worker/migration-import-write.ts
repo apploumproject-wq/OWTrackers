@@ -23,6 +23,23 @@ function requiredString(value: unknown, code: string): string {
   return value;
 }
 
+function validPasswordHash(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const parts = value.split("$");
+  if (parts.length === 2) {
+    return /^[a-f0-9]{32}$/i.test(parts[0]) && /^[a-f0-9]{64}$/i.test(parts[1]);
+  }
+  return parts.length === 4 && parts[0] === "pbkdf2" &&
+    /^\\d+$/.test(parts[1]) && Number(parts[1]) >= 100000 && Number(parts[1]) <= 1000000 &&
+    /^[A-Za-z0-9+/]{22}==$/.test(parts[2]) && /^[A-Za-z0-9+/]{43}=$/.test(parts[3]);
+}
+
+function validOptionalIdentifier(value: unknown, normalized: unknown): boolean {
+  if (value === null) return normalized === null;
+  return typeof value === "string" && Boolean(value.trim()) &&
+    normalized === value.trim().toLowerCase();
+}
+
 /**
  * Builds INSERT-only statements for one import chunk. The caller must submit
  * the returned statements together with D1Database.batch(): the receipt is
@@ -47,9 +64,18 @@ export function buildImportChunkStatements(
   if (chunk.target === "users" && chunk.collection === "users") {
     for (const record of chunk.records) {
       const p = record.payload;
-      if (p.id !== record.recordId || p.is_primary_admin !== 0 ||
-          typeof p.username !== "string" || typeof p.full_name !== "string" ||
-          typeof p.password_hash !== "string" || typeof p.profile_json !== "string") {
+      let profile: unknown = null;
+      try { profile = JSON.parse(String(p.profile_json)); } catch { /* rejected below */ }
+      if (p.id !== record.recordId || record.ownerUserId !== null || p.is_primary_admin !== 0 ||
+          typeof p.username !== "string" || p.username.trim().length < 2 || /\\s/.test(p.username) ||
+          p.username_normalized !== p.username.trim().toLowerCase() ||
+          !validOptionalIdentifier(p.matricule, p.matricule_normalized) ||
+          !validOptionalIdentifier(p.email, p.email_normalized) ||
+          typeof p.full_name !== "string" || p.full_name.trim().length < 2 ||
+          !["admin", "manager", "supervisor", "employee"].includes(String(p.role)) ||
+          !["actif", "desactive", "archive"].includes(String(p.account_status)) ||
+          !validPasswordHash(p.password_hash) ||
+          !profile || typeof profile !== "object" || Array.isArray(profile)) {
         throw new Error("INVALID_USER_IMPORT_RECORD");
       }
       statements.push(db.prepare(
