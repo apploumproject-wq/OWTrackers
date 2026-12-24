@@ -127,7 +127,7 @@ const importPreview = {
     primaryAdminTargetId: "cloud-admin",
     items: [
       { sourceUserId: "local-admin", targetUserId: "cloud-admin", status: "primary_admin_confirmation_required" as const, reason: "confirm", passwordStrategy: "preserve_destination" as const },
-      { sourceUserId: "local-agent", targetUserId: "cloud-agent", status: "match_existing" as const, reason: "matched", passwordStrategy: "preserve_destination" as const },
+      { sourceUserId: "local-agent", status: "create_new" as const, reason: "new account", passwordStrategy: "import_legacy_hash" as const },
     ],
     errors: [],
     warnings: [],
@@ -144,18 +144,18 @@ test("migration import client prepares, resumes state, uploads chunks sequential
     calls.push({ url, method, body });
     if (url === "/api/migration/prepare") {
       return new Response(JSON.stringify({
-        batchId: "batch-1", status: "running", resumed: false, totalRecordCount: 1, chunkCount: 1,
-        userMapping: { "local-admin": "cloud-admin", "local-agent": "cloud-agent" }, newUserTargetIds: [],
+        batchId: "batch-1", status: "running", resumed: false, totalRecordCount: 2, chunkCount: 2,
+        userMapping: { "local-admin": "cloud-admin", "local-agent": "local-agent" }, newUserTargetIds: ["local-agent"],
       }), { status: 201, headers: { "content-type": "application/json" } });
     }
     if (url === "/api/migration/state?batchId=batch-1") {
       return new Response(JSON.stringify({
         batchId: "batch-1", status: "running", sourceDigest: "a".repeat(64), summary: {},
-        totalRecordCount: 1, importedRecordCount: 0, chunkCount: 1, importedChunkCount: 0,
-        chunks: [{
-          chunkKey: "app_records:companies:0", target: "app_records", collection: "companies",
-          chunkIndex: 0, recordCount: 1, status: "pending",
-        }],
+        totalRecordCount: 2, importedRecordCount: 0, chunkCount: 2, importedChunkCount: 0,
+        chunks: [
+          { chunkKey: "users:users:0", target: "users", collection: "users", chunkIndex: 0, recordCount: 1, status: "pending" },
+          { chunkKey: "app_records:companies:0", target: "app_records", collection: "companies", chunkIndex: 0, recordCount: 1, status: "pending" },
+        ],
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
     if (url === "/api/migration/chunk") {
@@ -182,14 +182,16 @@ test("migration import client prepares, resumes state, uploads chunks sequential
       "/api/migration/prepare",
       "/api/migration/state?batchId=batch-1",
       "/api/migration/chunk",
+      "/api/migration/chunk",
       "/api/migration/finalize",
     ]);
-    assert.deepEqual(progress, [0, 1]);
+    assert.deepEqual(progress, [0, 1, 2]);
     assert.deepEqual(calls[0].body.userMapping, {
       "local-admin": "cloud-admin",
-      "local-agent": "cloud-agent",
+      "local-agent": "local-agent",
     });
-    assert.equal(calls[2].body.chunk.chunkKey, "app_records:companies:0");
+    assert.equal(calls[2].body.chunk.chunkKey, "users:users:0");
+    assert.equal(calls[3].body.chunk.chunkKey, "app_records:companies:0");
     assert.equal(calls[2].body.contentDigest.length, 64);
   } finally {
     globalThis.fetch = originalFetch;
@@ -202,19 +204,19 @@ test("migration import client resumes already acknowledged chunks without upload
     const url = String(input);
     urls.push(url);
     if (url === "/api/migration/prepare") {
-      return new Response(JSON.stringify({ batchId: "batch-1", status: "failed", resumed: true, totalRecordCount: 1, chunkCount: 1,
-        userMapping: { "local-admin": "cloud-admin", "local-agent": "cloud-agent" }, newUserTargetIds: [] }), {
+      return new Response(JSON.stringify({ batchId: "batch-1", status: "failed", resumed: true, totalRecordCount: 2, chunkCount: 2,
+        userMapping: { "local-admin": "cloud-admin", "local-agent": "local-agent" }, newUserTargetIds: ["local-agent"] }), {
         status: 200, headers: { "content-type": "application/json" },
       });
     }
     if (url === "/api/migration/state?batchId=batch-1") {
       return new Response(JSON.stringify({
         batchId: "batch-1", status: "failed", sourceDigest: "a".repeat(64), summary: {},
-        totalRecordCount: 1, importedRecordCount: 1, chunkCount: 1, importedChunkCount: 1,
-        chunks: [{
-          chunkKey: "app_records:companies:0", target: "app_records", collection: "companies",
-          chunkIndex: 0, recordCount: 1, status: "imported",
-        }],
+        totalRecordCount: 2, importedRecordCount: 1, chunkCount: 2, importedChunkCount: 1,
+        chunks: [
+          { chunkKey: "users:users:0", target: "users", collection: "users", chunkIndex: 0, recordCount: 1, status: "imported" },
+          { chunkKey: "app_records:companies:0", target: "app_records", collection: "companies", chunkIndex: 0, recordCount: 1, status: "pending" },
+        ],
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
     if (url === "/api/migration/finalize") {
@@ -227,7 +229,7 @@ test("migration import client resumes already acknowledged chunks without upload
   try {
     const result = await cloudflareMigrationService.importBackup(importBackup, importPreview, true);
     assert.deepEqual(result, { batchId: "batch-1", alreadyCompleted: false });
-    assert.equal(urls.includes("/api/migration/chunk"), false);
+    assert.equal(urls.filter((url) => url === "/api/migration/chunk").length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
