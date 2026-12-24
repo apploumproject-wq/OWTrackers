@@ -7,10 +7,10 @@ Cet inventaire est dérivé de `src/services/storageService.ts` sur la branche `
 | Domaine | Collections / tables | Couverture Worker actuelle | Travail restant |
 |---|---|---|---|
 | Référentiels globaux | `companies`, `tasks`, `company_task_map`, `teams`, `reference_times`, `objectives`, `quality_criteria`, `form_templates`, `projects`, `admin_config` | `POST /api/data/mutations` admin/manager, create/update/delete, contrôle de version, audit serveur, transaction D1 | Validation de forme/champs, reçus idempotents operationId et gardes D1 de références croisées ajoutés pour sociétés, tâches, équipes, objectifs et projets ; compléter les cas métier restants |
-| Comptes | table `users` | Routes dédiées de création/modification/statut ; garde-fou migration | Couvrir les opérations composées avec horaires/projets ; règles d'affectation et versions |
+| Comptes | table `users` | `POST /api/users` création idempotente ; `POST /api/users/update` mise à jour idempotente, statut et révocation de sessions ; transactions horaires intégrées | Import Excel, affectations projet, contrôle de périmètre métier complet |
 | Permissions superviseur | table `supervisor_permissions` | Route dédiée admin | Vérifier l'équivalence exacte avec le modèle local et l'interface |
 | Accès planning | table `planning_access` | Route dédiée admin | Vérifier l'équivalence et les changements multi-postes |
-| Horaires | `app_records/schedules` | Lecture bootstrap/import seulement | API de mutation autorisée selon rôle, propriétaire et périmètre |
+| Horaires | `app_records/schedules` | Création/mise à jour/suppression atomique via les routes de compte ; propriétaire dérivé du compte cible validé | Route autonome `saveEmployeeSchedule` et synchronisation avec les affectations projet |
 | Sorties | `app_records/outing_requests` | Lecture bootstrap/import seulement | Création employé et décision gestionnaire atomiques et auditées |
 | Présence / minuteries | `app_records/shift_states` | Lecture bootstrap/import seulement | Transitions de statut, ancrages temporels et idempotence |
 | Activités | `app_records/activities` | Lecture bootstrap/import seulement | Création immuable, déduplication, propriétaire et reprise réseau |
@@ -31,7 +31,7 @@ La mutation générique actuelle est volontairement limitée aux dix collections
 - `importEmployeesFromExcel` : écrit plusieurs comptes, horaires et parfois projets/affectations ; l'import Excel serveur reste à construire, avec prévalidation et lots atomiques.
 - `updateManagedUser` : la route Worker `/api/users/update` met maintenant à jour le compte et l'horaire dans la même transaction, avec contrôle de version, reçu idempotent, et suppression de l'horaire si le rôle n'est plus employee/supervisor. Les affectations projet restent à intégrer.
 - `setEmployeeAccountStatus` : modifie le statut du compte et journalise la décision ; l'accès doit être révoqué/filtré immédiatement côté Worker.
-- `saveEmployeeSchedule` : écrit `schedules` et recopie des champs horaires dans `users` ; transaction multi-collection nécessaire.
+- `saveEmployeeSchedule` : les champs horaires sont maintenant traités atomiquement par `/api/users/update` ; une route autonome dédiée à la modification d'horaire reste à ajouter si l'interface l'appelle sans modifier le compte.
 - `saveTeam` : écrit `teams`, avec références superviseur et société par défaut ; vérifier ces références côté Worker.
 - `saveSupervisorPermissions` et `setUserPlanningAccess` : utilisent des tables dédiées et doivent conserver les routes d'autorisation dédiées.
 - `addCompany` et `addTask` : écrivent le référentiel correspondant et initialisent/modifient `company_task_map` ; transaction commune requise.
