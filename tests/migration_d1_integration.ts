@@ -615,6 +615,56 @@ async function main() {
   const managerCannotListAllUsers = await api("/api/users", "GET", undefined, managerCookie);
   assert.equal(managerCannotListAllUsers.response.status, 403);
 
+  const excelImportBody = {
+    operationId: "operation-excel-import-001",
+    rows: [
+      { rowNumber: 2, fullName: "Imported Employee One", matricule: "IMPORT-001", rawRole: "Employé", rawProjects: "ASSIGN-001" },
+      { rowNumber: 3, fullName: "Imported Supervisor Two", matricule: "IMPORT-002", role: "supervisor", projectIds: ["project-assignment-1"] },
+      { rowNumber: 4, fullName: "Imported Manager Three", matricule: "IMPORT-003", role: "manager", projectIds: ["project-assignment-1"] },
+      { rowNumber: 5, fullName: "Existing Duplicate", matricule: "SCHEDULE-EMP-001", role: "employee", projectIds: ["project-assignment-1"] },
+      { rowNumber: 6, fullName: "Admin Not Allowed", matricule: "IMPORT-ADMIN", role: "admin", projectIds: ["project-assignment-1"] },
+      { rowNumber: 7, fullName: "Missing Project", matricule: "IMPORT-004", role: "employee", projectIds: ["missing-project"] },
+      { rowNumber: 8, fullName: "Duplicate In Batch", matricule: "IMPORT-001", role: "employee", projectIds: ["project-assignment-1"] },
+    ],
+  };
+  const excelImport = await api("/api/users/import", "POST", excelImportBody, cookie);
+  assert.equal(excelImport.response.status, 200, JSON.stringify(excelImport.data));
+  assert.equal(excelImport.data.createdCount, 3);
+  assert.equal(excelImport.data.rejectedCount, 4);
+  const excelReplay = await api("/api/users/import", "POST", excelImportBody, cookie);
+  assert.equal(excelReplay.response.status, 200, JSON.stringify(excelReplay.data));
+  assert.equal(excelReplay.data.replayed, true);
+  assert.deepEqual(
+    excelReplay.data.createdAccounts.map((account: any) => account.id),
+    excelImport.data.createdAccounts.map((account: any) => account.id),
+  );
+  const excelConflict = await api("/api/users/import", "POST", {
+    ...excelImportBody,
+    rows: [{ rowNumber: 2, fullName: "Different Employee", matricule: "IMPORT-DIFFERENT", role: "employee", projectIds: ["project-assignment-1"] }],
+  }, cookie);
+  assert.equal(excelConflict.response.status, 409);
+
+  const importedEmployeeId = excelImport.data.createdAccounts.find((account: any) => account.matricule === "IMPORT-001").id as string;
+  const importedSupervisorId = excelImport.data.createdAccounts.find((account: any) => account.matricule === "IMPORT-002").id as string;
+  const importedManagerId = excelImport.data.createdAccounts.find((account: any) => account.matricule === "IMPORT-003").id as string;
+  const importedBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  const importedSchedules = importedBootstrap.data.data.schedules;
+  assert.ok(importedSchedules.some((schedule: any) => schedule.userId === importedEmployeeId));
+  assert.ok(importedSchedules.some((schedule: any) => schedule.userId === importedSupervisorId));
+  assert.equal(importedSchedules.some((schedule: any) => schedule.userId === importedManagerId), false);
+  const importedProject = importedBootstrap.data.data.projects.find((project: any) => project.id === "project-assignment-1");
+  assert.ok(importedProject.addedEmployeeIds.includes(importedEmployeeId));
+  assert.ok(importedProject.addedEmployeeIds.includes(importedSupervisorId));
+  assert.ok(importedProject.addedEmployeeIds.includes(importedManagerId));
+
+  const managerExcelImport = await api("/api/users/import", "POST", {
+    operationId: "operation-manager-excel-import-001",
+    rows: [{ rowNumber: 2, fullName: "Manager Cannot Import Manager", matricule: "MAN-IMPORT-001", role: "manager", projectIds: ["project-assignment-1"] }],
+  }, managerCookie);
+  assert.equal(managerExcelImport.response.status, 200, JSON.stringify(managerExcelImport.data));
+  assert.equal(managerExcelImport.data.createdCount, 0);
+  assert.equal(managerExcelImport.data.rejectedCount, 1);
+
   console.log("Local D1 migration integration checks passed.");
 }
 
