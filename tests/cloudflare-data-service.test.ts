@@ -268,3 +268,96 @@ test("Excel import client rejects invalid operation IDs and malformed responses"
     globalThis.fetch = originalFetch;
   }
 });
+
+test("shift action client posts idempotent timer operations to their dedicated endpoints", async () => {
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ shiftState: { serviceStatus: "paused" } }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const operationId = "operation-shift-client-0001";
+    await cloudflareDataService.startPause(operationId, "pause_matin");
+    await cloudflareDataService.updateActiveTimer("operation-shift-client-0002", {
+      customResponses: { field: "value" },
+    });
+    await cloudflareDataService.completeActiveTimer("operation-shift-client-0003");
+    assert.deepEqual(requests.map((request) => request.url), [
+      "/api/shift/start-pause",
+      "/api/shift/update-active",
+      "/api/shift/complete",
+    ]);
+    assert.deepEqual(requests[0].body, { operationId, slot: "pause_matin" });
+    assert.deepEqual(requests[1].body, {
+      operationId: "operation-shift-client-0002",
+      patch: { customResponses: { field: "value" } },
+    });
+    assert.deepEqual(requests[2].body, { operationId: "operation-shift-client-0003" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("leave, outing, quality and correction clients share the same idempotent action transport", async () => {
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ request: { id: "record-1" } }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    await cloudflareDataService.createLeave("operation-leave-client-0001", {
+      employeeId: "employee-1",
+      startDate: "2026-12-25",
+      endDate: "2026-12-25",
+      startTime: "09:00",
+      endTime: "12:00",
+    });
+    await cloudflareDataService.reviewQualityControl("operation-quality-client-0001", {
+      qualityRecordId: "qc-1",
+      status: "valide",
+      criteriaResults: [],
+    });
+    await cloudflareDataService.createCorrectionRequest(
+      "operation-correction-client-0001", "activity-1", "Correction required",
+    );
+    assert.deepEqual(requests.map((request) => request.url), [
+      "/api/leaves",
+      "/api/quality-controls/review",
+      "/api/correction-requests",
+    ]);
+    assert.equal(requests[0].body.operationId, "operation-leave-client-0001");
+    assert.equal(requests[1].body.qualityRecordId, "qc-1");
+    assert.equal(requests[2].body.activityId, "activity-1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("generic action client rejects invalid operation IDs and malformed responses", async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true }), {
+    status: 200, headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.completeActiveTimer("short"),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_operation_id",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  globalThis.fetch = (async () => new Response(JSON.stringify([]), {
+    status: 200, headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.completeActiveTimer("operation-invalid-action-response-0001"),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_action_response",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
