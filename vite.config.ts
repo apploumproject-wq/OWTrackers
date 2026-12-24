@@ -7,7 +7,7 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     // GitHub Pages serves this project from /OWTrackers/, not from the domain root.
-    base: '/OWTrackers/',
+    base: process.env.OWTRACKERS_GITHUB_PAGES === 'true' ? '/OWTrackers/' : '/',
     plugins: [
       react(),
       tailwindcss(),

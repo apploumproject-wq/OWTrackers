@@ -1015,6 +1015,7 @@ export default function App() {
           )}
           {safeModule === 'mgmt_settings' && (
             <SettingsAuditView
+              isAdmin={currentUser.role === 'admin'}
               adminConfig={adminConfig}
               supervisorPermissions={supervisorPermissions}
               employees={employees}

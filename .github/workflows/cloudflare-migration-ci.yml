@@ -1,0 +1,50 @@
+name: OWTrackers Cloudflare migration CI
+
+on:
+  push:
+    branches: [cloudflare-migration-foundation]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Type-check Cloudflare Worker
+        run: npx tsc --noEmit --target ES2022 --module ESNext --lib ES2022,DOM --skipLibCheck --ignoreConfig cloudflare/worker/index.ts cloudflare/worker/migration-import-acquire.ts cloudflare/worker/migration-import-finalize.ts cloudflare/worker/migration-import-rollback.ts cloudflare/worker/user-project-assignments.ts cloudflare/worker/user-import.ts cloudflare/worker/shift-state.ts cloudflare/worker/shift-activity.ts cloudflare/worker/leave-management.ts 'functions/api/[[path]].ts'
+      - name: Test server-side access control rules
+        run: npx tsx --test tests/access-control.test.ts tests/data-scope.test.ts tests/data-bootstrap.test.ts tests/data-mutations.test.ts tests/data-mutation-idempotency.test.ts tests/user-project-assignments.test.ts tests/user-import.test.ts tests/shift-state.test.ts tests/shift-activity.test.ts tests/leave-management.test.ts tests/cloudflare-data-service.test.ts tests/data-bootstrap-route.test.ts tests/migration-reconcile.test.ts tests/migration-remap.test.ts tests/migration-import-plan.test.ts tests/migration-import-manifest.test.ts tests/migration-import-write.test.ts tests/migration-import-acquire.test.ts tests/migration-import-finalize.test.ts tests/migration-finalize-route.test.ts tests/migration-import-rollback.test.ts tests/migration-prepare-route.test.ts tests/migration-rollback-route.test.ts tests/pages-api-proxy.test.ts tests/migration-chunk-route.test.ts tests/migration-relations.test.ts tests/migration-preview-route.test.ts tests/migration-write-guard.test.ts tests/cloudflare-migration-service.test.ts
+      - name: Execute rollback SQL safety checks with SQLite
+        run: python3 tests/migration_rollback_sqlite.py
+      - name: Run migration integration against local D1
+        run: |
+          npx --yes wrangler@4 d1 migrations apply owtrackers-test --local --config cloudflare/wrangler.test.toml
+          npx --yes wrangler@4 dev --local --ip 127.0.0.1 --port 8787 --config cloudflare/wrangler.test.toml > /tmp/owtrackers-wrangler.log 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/api/ready >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then
+            cat /tmp/owtrackers-wrangler.log
+            exit 1
+          fi
+          npx tsx tests/migration_d1_integration.ts
+      - name: Build frontend for Cloudflare root path
+        run: npm run build

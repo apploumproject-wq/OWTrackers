@@ -340,8 +340,8 @@ export const storageService = {
     if (cleanEmail && !isValidEmail(cleanEmail)) {
       return { error: 'Veuillez saisir une adresse e-mail valide.' };
     }
-    if (password.length < 8) {
-      return { error: 'Le mot de passe doit contenir au moins 8 caractères.' };
+    if (password.length < 12) {
+      return { error: 'Le mot de passe doit contenir au moins 12 caractères.' };
     }
 
     const existingUsers = this.getUsers();
