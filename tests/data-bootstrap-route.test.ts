@@ -42,8 +42,8 @@ class FakeStatement {
   }
 
   async all<T>(): Promise<{ results?: T[] }> {
-    if (this.query.includes("FROM users")) return accountRows as T[];
-    if (this.query.includes("FROM app_records")) return recordRows as T[];
+    if (this.query.includes("FROM users")) return { results: accountRows as T[] };
+    if (this.query.includes("FROM app_records")) return { results: recordRows as T[] };
     if (this.query.includes("FROM supervisor_permissions")) return { results: [] };
     return { results: [] };
   }
