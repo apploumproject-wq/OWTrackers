@@ -2237,6 +2237,215 @@ export default {
         return json(responseBody);
       }
 
+      if (request.method === "POST" && path === "/api/shift/start-pause") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const slot = body.slot;
+        const validSlots = ["pause_matin", "pause_apres_midi", "pause_dejeuner"];
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!validSlots.includes(String(slot))) return json({ error: "invalid_pause_slot" }, 400);
+        const requestDigest = await digestDataMutationRequest([{ action: "start-pause", slot }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+
+        const shiftRow = await env.DB.prepare(
+          "SELECT payload, updated_at FROM app_records WHERE collection = 'shift_states' AND record_id = ? AND owner_user_id = ?"
+        ).bind(actor.id, actor.id).first<{ payload: string; updated_at: string }>();
+        let currentShift = createEmptyShiftState(actor.id);
+        if (shiftRow) {
+          try {
+            currentShift = parseShiftStatePayload(shiftRow.payload, actor.id);
+          } catch {
+            return json({ error: "invalid_shift_state" }, 500);
+          }
+        }
+        if (currentShift.activeTimer) return json({ error: "active_timer_already_exists" }, 409);
+
+        const configRow = await env.DB.prepare(
+          "SELECT payload FROM app_records WHERE collection = 'admin_config' AND record_id = '__global__' AND owner_user_id IS NULL"
+        ).first<{ payload: string }>();
+        let config: Record<string, unknown> = {
+          lunchBreakMinutes: 60,
+          morningBreakMinutes: 20,
+          afternoonBreakMinutes: 20,
+        };
+        if (configRow) {
+          try {
+            const parsedConfig = JSON.parse(configRow.payload) as Record<string, unknown>;
+            if (!parsedConfig || typeof parsedConfig !== "object" || Array.isArray(parsedConfig)) {
+              return json({ error: "invalid_admin_config" }, 500);
+            }
+            config = { ...config, ...parsedConfig };
+          } catch {
+            return json({ error: "invalid_admin_config" }, 500);
+          }
+        }
+        const allowedDurationMinutes = slot === "pause_matin"
+          ? config.morningBreakMinutes
+          : slot === "pause_apres_midi"
+          ? config.afternoonBreakMinutes
+          : config.lunchBreakMinutes;
+        if (!Number.isSafeInteger(allowedDurationMinutes) ||
+            Number(allowedDurationMinutes) < 0 || Number(allowedDurationMinutes) > 240) {
+          return json({ error: "invalid_pause_configuration" }, 500);
+        }
+        const labels: Record<string, string> = {
+          pause_matin: "Pause 1 — Matin",
+          pause_apres_midi: "Pause 2 — Après-midi",
+          pause_dejeuner: "Pause déjeuner",
+        };
+        const previousUserUpdatedAt = Date.parse(actor.updated_at);
+        const previousShiftUpdatedAt = shiftRow ? Date.parse(shiftRow.updated_at) : 0;
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousUserUpdatedAt) ? previousUserUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousShiftUpdatedAt) ? previousShiftUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const todayYmd = now.slice(0, 10);
+        const usedPause = await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM app_records WHERE collection = 'activities' AND owner_user_id = ? AND json_extract(payload, '$.type') = 'pause' AND json_extract(payload, '$.pauseSlot') = ? AND substr(json_extract(payload, '$.startedAt'), 1, 10) = ?"
+        ).bind(actor.id, slot, todayYmd).first<{ count: number }>();
+        if (Number(usedPause?.count ?? 0) > 0) return json({ error: "pause_slot_already_used" }, 409);
+
+        const nowMs = Date.parse(now);
+        const updatedShift: ShiftStateForTransition = {
+          ...currentShift,
+          serviceStatus: "paused",
+          shiftStartTime: currentShift.shiftStartTime ?? now,
+          shiftEndTime: null,
+          presenceSecondsBase: computeLivePresenceSeconds(currentShift, nowMs),
+          presenceAnchorAt: null,
+          activeTimer: {
+            id: "act_" + hex(crypto.getRandomValues(new Uint8Array(16))),
+            type: "pause",
+            startedAt: now,
+            taskTitle: labels[slot as string],
+            clientName: "Interne",
+            dossierRef: String(slot).toUpperCase(),
+            notes: "",
+            pauseSlot: slot,
+            allowedDurationMinutes: Number(allowedDurationMinutes),
+          },
+        };
+        let profile: Record<string, unknown>;
+        try {
+          profile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("INVALID_PROFILE");
+        } catch {
+          return json({ error: "invalid_user_profile" }, 500);
+        }
+        const dailyActivityCount = await env.DB.prepare(
+          "SELECT COUNT(*) AS count FROM app_records WHERE collection = 'activities' AND owner_user_id = ? AND json_extract(payload, '$.type') = 'traitement' AND substr(json_extract(payload, '$.startedAt'), 1, 10) = ?"
+        ).bind(actor.id, todayYmd).first<{ count: number }>();
+        const dossiersToday = Number(dailyActivityCount?.count ?? 0);
+        const updatedProfile = {
+          ...profile,
+          status: "paused",
+          dossiersToday,
+          presenceSecondsToday: updatedShift.presenceSecondsBase,
+          productiveSecondsToday: updatedShift.productiveSecondsBase,
+          pauseSecondsToday: updatedShift.pauseSecondsBase,
+        };
+        const responseBody = { shiftState: updatedShift, dossiersToday };
+        const expectedShiftUpdatedAt = shiftRow?.updated_at ?? null;
+        const statements: D1Statement[] = [
+          env.DB.prepare(`
+            INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by)
+            SELECT 'shift_states', ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?)
+              AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))
+            ON CONFLICT(collection, record_id) DO UPDATE SET
+              payload = excluded.payload, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+            WHERE app_records.owner_user_id = excluded.owner_user_id
+              AND app_records.updated_at = ?
+              AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))
+          `).bind(actor.id, actor.id, JSON.stringify(updatedShift), now, now, actor.id,
+            actor.id, actor.updated_at, expectedShiftUpdatedAt),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "UPDATE users SET profile_json = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(updatedProfile), now, actor.id, actor.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("START_PAUSE_BATCH_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "shift_state_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
       // Read-only, role-filtered bootstrap. Collection names are fixed here;
       // callers cannot choose arbitrary D1 collections or bypass row filtering.
       if (request.method === "GET" && path === "/api/data/bootstrap") {
