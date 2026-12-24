@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildMigrationImportPlan } from "../cloudflare/worker/migration-import-plan";
+
+const hash = "a".repeat(32) + "$" + "b".repeat(64);
+const mapping = { "local-admin": "cloud-admin", "local-agent": "cloud-agent" };
+const newUsers = new Set(["cloud-agent"]);
+
+function backup() {
+  return {
+    owtrackers_accounts_v2: [
+      { id: "local-admin", username: "oldadmin", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: hash, accountStatus: "actif" },
+      { id: "local-agent", username: "agent.one", matricule: "AG-001", email: "one@example.test", fullName: "Agent One", role: "employee", isPrimaryAdmin: false, passwordHash: hash, accountStatus: "actif", teamId: "team-1", supervisorId: "local-admin", plannedStart: "08:30", plannedEnd: "17:30", restDays: [] },
+    ],
+    owtrackers_teams_v2: [{ id: "team-1", name: "Team 1", supervisorId: "local-admin", defaultCompanyId: "company-1" }],
+    owtrackers_companies_v1: [{ id: "company-1", name: "Company", archived: false, createdAt: "2026-01-01" }],
+    owtrackers_tasks_v1: [{ id: "task-1", name: "Task", archived: false, createdAt: "2026-01-01" }],
+    owtrackers_schedules_v2: [{ id: "schedule-1", userId: "local-agent", teamId: "team-1" }],
+    owtrackers_activities_v3_local-agent: [{ id: "activity-1", userId: "local-agent", type: "traitement" }],
+    owtrackers_shift_v2_local-agent: { userId: "local-agent", serviceStatus: "present", activeTimer: null },
+    owtrackers_admin_config_v1: { lunchBreakMinutes: 60, morningBreakMinutes: 15, afternoonBreakMinutes: 15, lateToleranceMinutes: 5 },
+    owtrackers_company_task_map_v1: { "company-1": ["task-1"] },
+    owtrackers_planning_day_counts_v1: { "2026-12-24": 10 },
+    owtrackers_supervisor_perms_v1: ["manage:quality"],
+    owtrackers_planning_access_users_v1: ["local-agent"],
+  };
+}
+
+test("builds deterministic chunks, preserves business IDs and maps user owners", () => {
+  const source = backup();
+  const original = JSON.stringify(source);
+  const plan = buildMigrationImportPlan(source, mapping, newUsers, 2);
+  assert.equal(plan.valid, true, JSON.stringify(plan.issues));
+  assert.equal(JSON.stringify(source), original);
+  const userChunk = plan.chunks.find((chunk) => chunk.target === "users");
+  assert.ok(userChunk);
+  assert.deepEqual(userChunk.records.map((record) => record.recordId), ["cloud-agent"]);
+  const schedule = plan.chunks.find((chunk) => chunk.collection === "schedules")?.records[0];
+  assert.equal(schedule?.recordId, "schedule-1");
+  assert.equal(schedule?.ownerUserId, "cloud-agent");
+  const activity = plan.chunks.find((chunk) => chunk.collection === "activities")?.records[0];
+  assert.equal(activity?.recordId, "activity-1");
+  assert.equal(activity?.ownerUserId, "cloud-agent");
+  const shift = plan.chunks.find((chunk) => chunk.collection === "shift_states")?.records[0];
+  assert.equal(shift?.recordId, "cloud-agent");
+  assert.equal(shift?.ownerUserId, "cloud-agent");
+  const access = plan.chunks.find((chunk) => chunk.target === "planning_access")?.records[0];
+  assert.equal(access?.recordId, "cloud-agent");
+  assert.equal(access?.payload.enabled, 1);
+  assert.ok(plan.chunks.every((chunk) => chunk.records.length <= 2));
+});
+
+test("existing users and primary administrator are never emitted as user writes", () => {
+  const plan = buildMigrationImportPlan(backup(), mapping, new Set());
+  assert.equal(plan.valid, true, JSON.stringify(plan.issues));
+  assert.equal(plan.chunks.some((chunk) => chunk.target === "users"), false);
+});
+
+test("rejects a new account without a usable password hash", () => {
+  const source = backup();
+  (source.owtrackers_accounts_v2[1] as any).passwordHash = "";
+  const plan = buildMigrationImportPlan(source, mapping, newUsers);
+  assert.equal(plan.valid, false);
+  assert.ok(plan.issues.some((issue) => issue.code === "NEW_ACCOUNT_NOT_IMPORTABLE"));
+});
+
+test("rejects duplicate activity IDs across different per-user keys", () => {
+  const source = backup() as any;
+  source.owtrackers_accounts_v2.push({
+    id: "local-agent-2", username: "agent.two", fullName: "Agent Two", role: "employee",
+    isPrimaryAdmin: false, passwordHash: hash, accountStatus: "actif",
+  });
+  source.owtrackers_activities_v3_local_agent_2 = [{ id: "activity-1", userId: "local-agent-2", type: "traitement" }];
+  const plan = buildMigrationImportPlan(source, {
+    ...mapping, "local-agent-2": "cloud-agent-2",
+  }, new Set(["cloud-agent", "cloud-agent-2"]));
+  assert.equal(plan.valid, false);
+  assert.ok(plan.issues.some((issue) => issue.code === "DUPLICATE_IMPORT_RECORD_ID"));
+});
