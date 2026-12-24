@@ -51,9 +51,9 @@ Les droits planning sont vérifiés séparément dans `planning_access`. Les acc
 
 Les actions d'écriture doivent valider côté serveur les champs autorisés, l'identité du propriétaire, les transitions de statut et les références. Les champs `owner_user_id` et `updated_by` sont définis par le Worker, jamais acceptés comme autorité depuis le client.
 
-## Contrat API proposé — à implémenter après validation des règles
+## Contrat API — première lecture seule implémentée
 
-- `GET /api/data/bootstrap` : retourne uniquement le jeu de données nécessaire à l'utilisateur connecté, avec les droits et une version de schéma. Aucun export global implicite.
+- `GET /api/data/bootstrap` : **implémenté en lecture seule**. Retourne le jeu de données filtré pour l'utilisateur connecté, ses permissions et une version de schéma. Collections autorisées fixes, filtrage côté Worker, limite de 5 000 enregistrements et de 8 Mio de réponse. Aucun export global implicite.
 - `GET /api/data/collections/<collection>` : endpoint interne optionnel, collection choisie dans une liste blanche et filtrage par rôle/périmètre ; à préférer seulement si le bootstrap devient trop volumineux.
 - `POST /api/data/changes` : mutations explicites et bornées, avec identifiant d'opération idempotent, version attendue ou contrôle de conflit, validation par type d'opération et audit.
 - Les opérations de gestion des utilisateurs, permissions et planning continuent d'utiliser leurs routes spécialisées existantes.
@@ -80,7 +80,7 @@ Ne pas exposer de route `PUT /api/records` acceptant librement le nom de collect
 
 ## Garde-fous
 
-- Aucune importation, écriture D1, bascule frontend ou suppression localStorage n'est autorisée par ce document.
+- Aucune importation métier, mutation via le bootstrap, bascule frontend ou suppression localStorage n'est autorisée par ce document.
 - Les mots de passe/hashes ne sont jamais inclus dans les collections métier, snapshots ou journaux.
 - Les sessions, autorisations et journaux de sécurité ne sont jamais exposés par le bootstrap.
 - Les données historiques locales sont conservées ; l'import doit être traçable, réexécutable sans doublons et réconciliable avant toute activation.
