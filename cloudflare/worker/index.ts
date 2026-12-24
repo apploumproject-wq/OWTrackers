@@ -1620,7 +1620,7 @@ export default {
         try {
           await env.DB.batch(statements);
         } catch (error) {
-          console.error("LEAVE_CREATE_FAILED", error);
+          console.error("USER_UPDATE_FAILED", error);
           const committedReceipt = await env.DB.prepare(
             "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
           ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
@@ -3453,6 +3453,7 @@ export default {
             throw new Error("LEAVE_CREATE_FAILED");
           }
         } catch (error) {
+          console.error("LEAVE_CREATE_FAILED", error);
           const committedReceipt = await env.DB.prepare(
             "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
           ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
