@@ -40,6 +40,16 @@
 
 Les clés de thème ne sont pas des données métier et peuvent rester locales. Les données de comptes, de planning, de production, de qualité et de gestion ne doivent pas être considérées comme synchronisées tant que leur écriture serveur n’est pas confirmée.
 
+## Particularités de storageService.ts à traiter avant toute synchronisation
+
+- storageService.ts contient environ 118 méthodes et effectue des écritures synchrones dans localStorage. Il ne suffit pas de remplacer un seul appel d’authentification.
+- Plusieurs méthodes de lecture initialisent ou normalisent des données en écrivant depuis un getter : getUsers, getCompanies, getTasks, getCompanyTaskMap, getEmployees, getTeams, getReferenceTimes, getObjectives, getQualityCriteria, getQualityControls, getSchedules, getOutingRequests, getPlanningAuthorizedUserIds, les getters de congés/planning, getFormTemplates, getProjects, getShiftState et getActivitiesForUser. Ces écritures de démarrage ne doivent pas être envoyées comme des mutations utilisateur.
+- Certaines actions modifient plusieurs collections dans un même parcours : createManagedUser (comptes et horaires), importEmployeesFromExcel (comptes, horaires et projets), saveEmployeeSchedule (horaires et compte), addCompany/addTask (référentiels et company_task_map), completeTimerSession (activité, état de shift, métriques de compte et éventuellement contrôle qualité).
+- Les activités et états de shift utilisent des clés localStorage dynamiques par utilisateur, pas des tableaux globaux. Le mapping doit extraire le propriétaire depuis la clé et le vérifier côté Worker.
+- AUDIT_LOGS est actuellement écrit par le navigateur via appendAuditLog. En mode Cloudflare, les événements sensibles doivent être émis par le Worker ; l’historique local importé reste distinct de l’audit serveur.
+- Ne pas brancher la synchronisation réseau directement dans safeWriteJson : cette fonction ne distingue pas les données initiales, les caches, les préférences et les mutations métier. Une couche de dépôt explicite doit regrouper les opérations liées et attendre la confirmation serveur.
+
+
 ## Règles d’autorisation à conserver
 
 - Les contrôles d’accès doivent rester côté Worker. Les permissions affichées dans React ne sont qu’une aide d’interface.
