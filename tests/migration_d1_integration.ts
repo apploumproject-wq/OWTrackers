@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import { buildMigrationImportManifest } from "../cloudflare/worker/migration-import-manifest";
+import { buildMigrationImportPlan } from "../cloudflare/worker/migration-import-plan";
+
+const origin = process.env.OWTRACKERS_TEST_ORIGIN ?? "http://127.0.0.1:8787";
+const setupSecret = "local-ci-only-setup-secret";
+const passwordHash = "a".repeat(32) + "$" + "b".repeat(64);
+
+async function api(
+  path: string,
+  method: "GET" | "POST" = "GET",
+  body?: unknown,
+  cookie?: string,
+  extraHeaders: Record<string, string> = {},
+) {
+  const headers = new Headers({ origin, ...extraHeaders });
+  if (cookie) headers.set("cookie", cookie);
+  if (body !== undefined) headers.set("content-type", "application/json");
+  const response = await fetch(origin + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const raw = await response.text();
+  let data: any = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { raw }; }
+  return { response, data };
+}
+
+async function main() {
+  const ready = await api("/api/ready");
+  assert.equal(ready.response.status, 200, "local D1 Worker must be ready");
+
+  const setup = await api("/api/auth/setup", "POST", {
+    username: "cloudadmin",
+    fullName: "Cloudflare Admin",
+    email: "admin@example.test",
+    password: "Test-Only-Admin-Password-2026!",
+  }, undefined, { "x-owtrackers-setup-key": setupSecret });
+  assert.equal(setup.response.status, 201, JSON.stringify(setup.data));
+  const cookieHeader = setup.response.headers.get("set-cookie");
+  assert.ok(cookieHeader, "initial setup must issue an HttpOnly session cookie");
+  const cookie = cookieHeader.split(";")[0];
+  const adminId = setup.data.user.id as string;
+  assert.ok(adminId);
+
+  const me = await api("/api/auth/me", "GET", undefined, cookie);
+  assert.equal(me.response.status, 200);
+  assert.equal(me.data.user.id, adminId);
+  assert.equal(me.data.user.isPrimaryAdmin, true);
+
+  const backup = {
+    format: "owtrackers-local-backup",
+    version: 1,
+    app: "OWTrackers",
+    createdAt: "2026-12-24T10:00:00.000Z",
+    sourceOrigin: "https://legacy-owtrackers.example",
+    entries: {
+      owtrackers_accounts_v2: [
+        {
+          id: "local-admin", username: "oldadmin", email: "admin@example.test",
+          fullName: "Legacy Admin", role: "admin", isPrimaryAdmin: true,
+          passwordHash,
+        },
+        {
+          id: "local-agent", username: "agent.one", email: "agent@example.test",
+          fullName: "Agent One", role: "employee", isPrimaryAdmin: false,
+          passwordHash: "c".repeat(32) + "$" + "d".repeat(64),
+        },
+      ],
+      owtrackers_companies_v1: [{ id: "company-1", name: "Company One" }],
+    },
+    summary: { keyCount: 2, recordCount: 3, jsonBytes: 1000 },
+  };
+
+  const previewResult = await api("/api/migration/preview", "POST", backup, cookie);
+  assert.equal(previewResult.response.status, 200, JSON.stringify(previewResult.data));
+  const preview = previewResult.data;
+  assert.equal(preview.previewOnly, true);
+  assert.equal(preview.writesPerformed, false);
+  assert.equal(preview.valid, true, JSON.stringify(preview.errors));
+  assert.equal(preview.importPlan.valid, true, JSON.stringify(preview.importPlan.issues));
+  assert.equal(preview.relationshipReport.valid, true, JSON.stringify(preview.relationshipReport.issues));
+
+  const adminMatch = preview.accountReconciliation.items.find((item: any) => item.sourceUserId === "local-admin");
+  const employeeMatch = preview.accountReconciliation.items.find((item: any) => item.sourceUserId === "local-agent");
+  assert.equal(adminMatch?.status, "primary_admin_confirmation_required");
+  assert.equal(adminMatch?.targetUserId, adminId);
+  assert.equal(employeeMatch?.status, "create_new");
+
+  const userMapping = {
+    "local-admin": adminId,
+    "local-agent": "local-agent",
+  };
+  const prepareBody = {
+    backup,
+    sourceDigest: preview.digest,
+    primaryAdminSourceId: "local-admin",
+    primaryAdminTargetId: adminId,
+    userMapping,
+  };
+  const prepared = await api("/api/migration/prepare", "POST", prepareBody, cookie);
+  assert.equal(prepared.response.status, 201, JSON.stringify(prepared.data));
+  const batchId = prepared.data.batchId as string;
+  assert.ok(batchId);
+  assert.deepEqual(prepared.data.newUserTargetIds, ["local-agent"]);
+  assert.deepEqual(prepared.data.userMapping, userMapping);
+
+  const blockedBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  assert.equal(blockedBootstrap.response.status, 503);
+  assert.equal(blockedBootstrap.data.error, "migration_in_progress");
+
+  const incompleteFinalize = await api("/api/migration/finalize", "POST", { batchId }, cookie);
+  assert.equal(incompleteFinalize.response.status, 409);
+  assert.equal(incompleteFinalize.data.error, "migration_chunks_incomplete");
+
+  const plan = buildMigrationImportPlan(backup.entries, prepared.data.userMapping, new Set(prepared.data.newUserTargetIds));
+  assert.equal(plan.valid, true, JSON.stringify(plan.issues));
+  const manifest = await buildMigrationImportManifest(plan, preview.digest);
+  assert.equal(manifest.totalRecordCount, 2);
+  assert.equal(manifest.chunks.length, 2);
+  assert.equal(manifest.chunks[0].target, "users");
+
+  for (let index = 0; index < plan.chunks.length; index += 1) {
+    const chunk = plan.chunks[index];
+    const descriptor = manifest.chunks.find((item) => item.chunkKey === chunk.chunkKey);
+    assert.ok(descriptor);
+    const uploaded = await api("/api/migration/chunk", "POST", {
+      batchId,
+      chunk,
+      contentDigest: descriptor.contentDigest,
+    }, cookie);
+    assert.equal(uploaded.response.status, 200, JSON.stringify(uploaded.data));
+    assert.ok(["imported", "already_imported"].includes(uploaded.data.status));
+
+    if (index === 0) {
+      // A second prepare after the new user exists must return the original
+      // mapping/new-user list from D1, not the now-changed preview mapping.
+      const resumed = await api("/api/migration/prepare", "POST", {
+        ...prepareBody,
+        userMapping: { "local-admin": adminId, "local-agent": "local-agent" },
+      }, cookie);
+      assert.equal(resumed.response.status, 200, JSON.stringify(resumed.data));
+      assert.equal(resumed.data.batchId, batchId);
+      assert.equal(resumed.data.resumed, true);
+      assert.deepEqual(resumed.data.newUserTargetIds, ["local-agent"]);
+
+      const retry = await api("/api/migration/chunk", "POST", {
+        batchId,
+        chunk,
+        contentDigest: descriptor.contentDigest,
+      }, cookie);
+      assert.equal(retry.response.status, 200);
+      assert.equal(retry.data.status, "already_imported");
+    }
+  }
+
+  const finalized = await api("/api/migration/finalize", "POST", { batchId }, cookie);
+  assert.equal(finalized.response.status, 200, JSON.stringify(finalized.data));
+  assert.equal(finalized.data.status, "completed");
+
+  const populatedBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  assert.equal(populatedBootstrap.response.status, 200, JSON.stringify(populatedBootstrap.data));
+  assert.equal(populatedBootstrap.data.data.companies.length, 1);
+  assert.equal(populatedBootstrap.data.users.length, 2);
+
+  const rolledBack = await api("/api/migration/rollback", "POST", {
+    batchId,
+    backup,
+    sourceDigest: preview.digest,
+  }, cookie);
+  assert.equal(rolledBack.response.status, 200, JSON.stringify(rolledBack.data));
+  assert.equal(rolledBack.data.status, "rolled_back");
+
+  const restoredBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  assert.equal(restoredBootstrap.response.status, 200, JSON.stringify(restoredBootstrap.data));
+  assert.equal(restoredBootstrap.data.data.companies.length, 0);
+  assert.equal(restoredBootstrap.data.users.length, 1);
+
+  const retryPrepare = await api("/api/migration/prepare", "POST", prepareBody, cookie);
+  assert.equal(retryPrepare.response.status, 201, JSON.stringify(retryPrepare.data));
+  assert.notEqual(retryPrepare.data.batchId, batchId);
+  const emptyRollback = await api("/api/migration/rollback", "POST", {
+    batchId: retryPrepare.data.batchId,
+    backup,
+    sourceDigest: preview.digest,
+  }, cookie);
+  assert.equal(emptyRollback.response.status, 200, JSON.stringify(emptyRollback.data));
+  assert.equal(emptyRollback.data.status, "rolled_back");
+
+  console.log("Local D1 migration integration checks passed.");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
