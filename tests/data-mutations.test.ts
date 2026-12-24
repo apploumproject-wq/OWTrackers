@@ -79,14 +79,14 @@ test("deletes require the expected version and audit the exact prior payload", (
   const result = buildGlobalDataMutationStatements(db, admin, [{
     operation: "delete", collection: "companies", recordId: "company-1",
     expectedUpdatedAt: previous,
-  }], new Map([["companies:company-1", existing({ id: "company-1", name: "Old" })]]), now, ["aud-3"]);
+  }], new Map([["companies:company-1", existing(companyPayload("company-1", "Old"))]]), now, ["aud-3"]);
 
   assert.equal(result.statements.length, 3);
   assert.match(captured[0].sql, /^DELETE FROM app_records/);
   assert.match(captured[0].sql, /NOT EXISTS \(SELECT 1 FROM migration_batches/);
   assert.match(captured[1].sql, /changes\(\) = 0/);
   assert.equal(captured[2].values[2], "data.delete");
-  assert.equal(captured[2].values[5], JSON.stringify({ id: "company-1", name: "Old" }));
+  assert.equal(captured[2].values[5], JSON.stringify(companyPayload("company-1", "Old")));
   assert.equal(captured[2].values[6], null);
   assert.equal(result.results[0].updatedAt, null);
 });
