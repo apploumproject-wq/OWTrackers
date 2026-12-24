@@ -110,6 +110,11 @@ export function CloudflareMigrationPanel() {
       setBatchId("");
       setBatchStatus("");
       setProgress(null);
+      setBackup(null);
+      setLocalReport(null);
+      setPreview(null);
+      setFileName("");
+      setConfirmPrimaryAdmin(false);
       setNotice("Session Cloudflare fermée.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de fermer la session Cloudflare.");
