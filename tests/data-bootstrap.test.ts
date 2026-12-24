@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { filterBootstrapCollection, type BootstrapActor } from "../cloudflare/worker/data-bootstrap";
+import { resolveDataScope } from "../cloudflare/worker/data-scope";
+
+const accounts = [
+  { id: "sup-a", role: "supervisor" as const, accountStatus: "actif", teamId: "team-a", supervisorId: "sup-a", matricule: "SUP-A" },
+  { id: "emp-a", role: "employee" as const, accountStatus: "actif", teamId: "team-a", supervisorId: "sup-a", matricule: "EMP-A" },
+  { id: "emp-b", role: "employee" as const, accountStatus: "actif", teamId: "team-b", supervisorId: "sup-b", matricule: "EMP-B" },
+];
+
+function actor(role: BootstrapActor["role"], id: string, permissions: string[] = [], planningAllowed = false): BootstrapActor {
+  const account = accounts.find((item) => item.id === id);
+  return {
+    id,
+    role,
+    scope: resolveDataScope({
+      id, role,
+      teamId: account?.teamId,
+      supervisorId: account?.supervisorId,
+    }, accounts, [
+      { id: "team-a", supervisorId: "sup-a" },
+      { id: "team-b", supervisorId: "sup-b" },
+    ]),
+    permissions: new Set(permissions),
+    planningAllowed,
+    accessibleProjectIds: new Set(["project-a"]),
+    accounts,
+  };
+}
+
+test("employee bootstrap exposes only own activities and shift state", () => {
+  const employee = actor("employee", "emp-a");
+  assert.deepEqual(
+    filterBootstrapCollection("activities", [
+      { id: "a1", userId: "emp-a" }, { id: "b1", userId: "emp-b" },
+    ], employee),
+    [{ id: "a1", userId: "emp-a" }],
+  );
+  assert.deepEqual(
+    filterBootstrapCollection("shift_states", [
+      { userId: "emp-a" }, { userId: "emp-b" },
+    ], employee),
+    [{ userId: "emp-a" }],
+  );
+});
+
+test("supervisor bootstrap stays inside supervised team and project scope", () => {
+  const supervisor = actor("supervisor", "sup-a", ["manage:quality", "manage:leaves"]);
+  assert.deepEqual(
+    filterBootstrapCollection("leaves", [
+      { id: "l1", employeeId: "emp-a" }, { id: "l2", employeeId: "emp-b" },
+    ], supervisor),
+    [{ id: "l1", employeeId: "emp-a" }],
+  );
+  assert.deepEqual(
+    filterBootstrapCollection("quality_records", [
+      { id: "q1", projectId: "project-a" }, { id: "q2", projectId: "project-b" },
+    ], supervisor),
+    [{ id: "q1", projectId: "project-a" }],
+  );
+});
+
+test("employees receive only assigned active projects", () => {
+  const employee = actor("employee", "emp-a");
+  assert.deepEqual(
+    filterBootstrapCollection("projects", [
+      { id: "p1", active: true, assignedTeamIds: ["team-a"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+      { id: "p2", active: true, assignedTeamIds: ["team-b"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+      { id: "p3", active: false, assignedTeamIds: ["team-a"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+    ], employee).map((row) => (row as { id: string }).id),
+    ["p1"],
+  );
+});
+
+test("planning data is hidden unless planning access is enabled", () => {
+  const employee = actor("employee", "emp-a", [], false);
+  assert.deepEqual(filterBootstrapCollection("schedules", [{ userId: "emp-a" }], employee), []);
+  assert.deepEqual(filterBootstrapCollection("planning_manual_rows", [{ matricule: "EMP-A" }], employee), []);
+});
+
+test("shared reference data is readable but administrative and unknown collections fail closed", () => {
+  const employee = actor("employee", "emp-a");
+  assert.equal(filterBootstrapCollection("companies", [{ id: "c1" }], employee).length, 1);
+  assert.deepEqual(filterBootstrapCollection("audit_logs", [{ id: "secret" }], employee), []);
+  assert.deepEqual(filterBootstrapCollection("unregistered_collection", [{ id: "secret" }], employee), []);
+});
+
+test("manager retains the current company-wide project and quality perimeter", () => {
+  const manager = actor("manager", "manager-a");
+  assert.equal(filterBootstrapCollection("projects", [{ id: "p1" }], manager).length, 1);
+  assert.equal(filterBootstrapCollection("quality_records", [{ id: "q1" }], manager).length, 1);
+});
