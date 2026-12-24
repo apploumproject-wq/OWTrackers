@@ -114,3 +114,24 @@ test("rejects malformed stored manifest and timestamps", async () => {
     /INVALID_MIGRATION_FINALIZE_REQUEST/,
   );
 });
+
+test("does not finalize when an unexpected extra chunk receipt exists", async () => {
+  const fake = fakeDb({ changes: 0, receipts: [
+    { chunk_key: "users:users:0", received_digest: "b".repeat(64), record_count: 1 },
+    { chunk_key: "app_records:companies:0", received_digest: "c".repeat(64), record_count: 2 },
+    { chunk_key: "app_records:unexpected:0", received_digest: "d".repeat(64), record_count: 1 },
+  ] });
+  const result = await finalizeMigrationBatch(fake.db, "batch-1", "2026-12-24T10:00:00.000Z");
+  assert.deepEqual(result, { status: "incomplete", missingOrInvalidChunks: 1 });
+  assert.equal(fake.state.status, "running");
+});
+
+test("rejects stored manifests whose declared total differs from chunk totals", async () => {
+  const invalid = { ...manifest, totalRecordCount: 4 };
+  const fake = fakeDb({ manifestJson: JSON.stringify(invalid) });
+  await assert.rejects(
+    finalizeMigrationBatch(fake.db, "batch-1", "2026-12-24T10:00:00.000Z"),
+    /INVALID_STORED_MIGRATION_MANIFEST/,
+  );
+  assert.equal(fake.statements.some((item) => item.sql.includes("UPDATE migration_batches")), false);
+});
