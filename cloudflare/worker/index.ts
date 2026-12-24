@@ -754,10 +754,10 @@ export default {
         ).bind(batchId).first<{ status: string; source_digest: string | null; summary_json: string; manifest_json: string | null }>();
         if (!state) return json({ error: "migration_not_found" }, 404);
         if (!state.manifest_json) return json({ error: "migration_state_missing" }, 409);
-        let manifest: { totalRecordCount: number; chunks: Array<{ chunkKey: string; target: string; collection: string; chunkIndex: number; recordCount: number; contentDigest: string }> };
+        let manifest: MigrationImportManifest;
         try { manifest = JSON.parse(state.manifest_json) as typeof manifest; }
         catch { return json({ error: "migration_manifest_invalid" }, 500); }
-        if (!manifest || !Array.isArray(manifest.chunks) || !Number.isSafeInteger(manifest.totalRecordCount)) {
+        if (!manifest || manifest.sourceDigest !== state.source_digest || !Array.isArray(manifest.chunks) || !Number.isSafeInteger(manifest.totalRecordCount)) {
           return json({ error: "migration_manifest_invalid" }, 500);
         }
         const receipts = await env.DB.prepare(
@@ -810,8 +810,8 @@ export default {
           return json({ error: "invalid_chunk_request" }, 400);
         }
         const state = await env.DB.prepare(
-          "SELECT b.status, b.started_by, s.manifest_json FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?"
-        ).bind(batchId).first<{ status: string; started_by: string; manifest_json: string }>();
+          "SELECT b.status, b.started_by, b.source_digest, s.manifest_json FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?"
+        ).bind(batchId).first<{ status: string; started_by: string; source_digest: string; manifest_json: string }>();
         if (!state) return json({ error: "migration_not_found" }, 404);
         if (state.status !== "running" && state.status !== "failed") {
           return json({ error: "migration_not_resumable", status: state.status }, 409);
@@ -819,7 +819,7 @@ export default {
         let manifest: MigrationImportManifest;
         try { manifest = JSON.parse(state.manifest_json) as typeof manifest; }
         catch { return json({ error: "migration_manifest_invalid" }, 500); }
-        if (!manifest || !Array.isArray(manifest.chunks)) return json({ error: "migration_manifest_invalid" }, 500);
+        if (!manifest || manifest.sourceDigest !== state.source_digest || !Array.isArray(manifest.chunks)) return json({ error: "migration_manifest_invalid" }, 500);
         const chunk = body.chunk as Parameters<typeof verifyMigrationChunk>[0];
         const expected = manifest.chunks.find((item) => item.chunkKey === chunk.chunkKey);
         if (!expected || contentDigest !== expected.contentDigest ||
