@@ -39,6 +39,9 @@ const validResponse = {
     errors: ["SOURCE_PRIMARY_ADMIN_COUNT"],
     warnings: [],
   },
+  remappingPlan: { valid: true, remappedUserCount: 0, issues: [], primaryAdminMappingRequiresConfirmation: true },
+  relationshipReport: { valid: true, checkedReferenceCount: 0, issues: [] },
+  importPlan: { valid: true, totalRecordCount: 0, countsByCollection: {}, issues: [] },
   warnings: ["SERVER_PREVIEW_ONLY"],
 };
 
