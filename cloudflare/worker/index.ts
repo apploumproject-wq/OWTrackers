@@ -1286,7 +1286,7 @@ export default {
       if (request.method === "POST" && path === "/api/users/update") {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
-        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (actor.role !== "admin" && actor.role !== "manager") return json({ error: "forbidden" }, 403);
         if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
         const body = await readJson(request);
         const userId = typeof body?.userId === "string" ? body.userId : "";
@@ -1327,6 +1327,9 @@ export default {
         }
         const target = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>();
         if (!target) return json({ error: "user_not_found" }, 404);
+        if (actor.role === "manager" && target.role !== "employee" && target.role !== "supervisor") {
+          return json({ error: "forbidden" }, 403);
+        }
 
         const username = body.username === undefined ? (target.username ?? "") : typeof body.username === "string" ? body.username.trim() : "";
         const matricule = body.matricule === undefined ? (target.matricule ?? "") : typeof body.matricule === "string" ? body.matricule.trim() : "";
@@ -1343,6 +1346,9 @@ export default {
         if (fullName.length < 2 || fullName.length > 160) return json({ error: "invalid_full_name" }, 400);
         if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
         if (!["admin", "manager", "supervisor", "employee"].includes(role)) return json({ error: "invalid_role" }, 400);
+        if (actor.role === "manager" && role !== "employee" && role !== "supervisor") {
+          return json({ error: "forbidden" }, 403);
+        }
         if (!["actif", "desactive", "archive"].includes(accountStatus)) return json({ error: "invalid_account_status" }, 400);
         if (password && (password.length < 12 || password.length > 256)) return json({ error: "password_too_short" }, 400);
         if (target.is_primary_admin === 1 && (role !== "admin" || accountStatus !== "actif")) {
