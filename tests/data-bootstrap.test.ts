@@ -31,6 +31,14 @@ function actor(role: BootstrapActor["role"], id: string, permissions: string[] =
       { id: "team-a", supervisorId: "sup-a" },
       { id: "team-b", supervisorId: "sup-b" },
     ]),
+    qualityProjectIds: resolveAccessibleProjectIds({ id, role, teamId: account?.teamId }, [
+      { id: "project-a", active: true, assignedTeamIds: ["team-a"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+      { id: "project-a-archived", active: false, assignedTeamIds: ["team-a"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+      { id: "project-b", active: true, assignedTeamIds: ["team-b"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+    ], accounts, [
+      { id: "team-a", supervisorId: "sup-a" },
+      { id: "team-b", supervisorId: "sup-b" },
+    ], true),
     accounts,
   };
 }
@@ -61,7 +69,7 @@ test("supervisor bootstrap stays inside supervised team and project scope", () =
   );
   assert.deepEqual(
     filterBootstrapCollection("quality_records", [
-      { id: "q1", projectId: "project-a" }, { id: "q2", projectId: "project-b" },
+      { id: "q1", projectId: "project-a" }, { id: "q2", projectId: "project-b" }, { id: "q3", projectId: "project-a-archived" },
     ], supervisor),
     [{ id: "q1", projectId: "project-a" }],
   );
