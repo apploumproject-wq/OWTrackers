@@ -266,3 +266,18 @@ test("deletion of referenced companies, tasks and teams includes a blocking rela
   assert.match(captured[6].sql, /assignedTeamIds/);
   assert.match(captured[6].sql, /profile_json/);
 });
+
+test("advances updatedAt by at least one millisecond when the clock has not advanced", () => {
+  const { db, captured } = fakeDb();
+  const payload = companyPayload("company-1", "Company One");
+  const result = buildGlobalDataMutationStatements(db, admin, [{
+    operation: "update",
+    collection: "companies",
+    recordId: "company-1",
+    expectedUpdatedAt: now,
+    payload: { ...payload, name: "Updated Company" },
+  }], new Map([["companies:company-1", existing(payload, now)]]), now, ["aud-version-1"]);
+  const expectedNext = new Date(Date.parse(now) + 1).toISOString();
+  assert.equal(result.results[0].updatedAt, expectedNext);
+  assert.equal(captured[0].values[1], expectedNext);
+});
