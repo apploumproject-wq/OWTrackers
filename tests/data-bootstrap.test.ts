@@ -24,7 +24,13 @@ function actor(role: BootstrapActor["role"], id: string, permissions: string[] =
     ]),
     permissions: new Set(permissions),
     planningAllowed,
-    accessibleProjectIds: resolveAccessibleProjectIds({ id, role, teamId: account?.teamId }, [\n      { id: "project-a", active: true, assignedTeamIds: ["team-a"], addedEmployeeIds: [], excludedEmployeeIds: [] },\n      { id: "project-b", active: true, assignedTeamIds: ["team-b"], addedEmployeeIds: [], excludedEmployeeIds: [] },\n    ], accounts, [\n      { id: "team-a", supervisorId: "sup-a" },\n      { id: "team-b", supervisorId: "sup-b" },\n    ]),
+    accessibleProjectIds: resolveAccessibleProjectIds({ id, role, teamId: account?.teamId }, [
+      { id: "project-a", active: true, assignedTeamIds: ["team-a"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+      { id: "project-b", active: true, assignedTeamIds: ["team-b"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+    ], accounts, [
+      { id: "team-a", supervisorId: "sup-a" },
+      { id: "team-b", supervisorId: "sup-b" },
+    ]),
     accounts,
   };
 }
