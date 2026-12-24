@@ -46,6 +46,7 @@ type UserRow = {
   is_primary_admin: number;
   password_hash: string;
   profile_json: string;
+  updated_at: string;
 };
 const COOKIE_NAME = "__Host-owtrackers_session";
 const PBKDF2_ITERATIONS = 310000;
