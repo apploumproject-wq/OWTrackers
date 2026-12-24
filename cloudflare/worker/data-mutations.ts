@@ -188,6 +188,138 @@ function validateCollectionPayload(
   if (!valid) throw new Error("INVALID_COLLECTION_PAYLOAD");
 }
 
+interface MutationSqlGuard {
+  sql: string;
+  values: unknown[];
+}
+
+function buildReferenceGuard(collection: GlobalDataCollection, recordId: string, payload: Record<string, unknown>): MutationSqlGuard {
+  switch (collection) {
+    case "company_task_map":
+      return {
+        sql: `AND EXISTS (
+          SELECT 1 FROM app_records c
+          WHERE c.collection = 'companies' AND c.record_id = ? AND c.owner_user_id IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(?) requested
+          WHERE NOT EXISTS (
+            SELECT 1 FROM app_records t
+            WHERE t.collection = 'tasks' AND t.record_id = requested.value AND t.owner_user_id IS NULL
+          )
+        )`,
+        values: [recordId, JSON.stringify(payload.taskIds)],
+      };
+    case "teams":
+      return {
+        sql: `AND (? = '' OR EXISTS (SELECT 1 FROM users u WHERE u.id = ?))
+          AND (? = '' OR EXISTS (
+            SELECT 1 FROM app_records c WHERE c.collection = 'companies' AND c.record_id = ? AND c.owner_user_id IS NULL
+          ))`,
+        values: [payload.supervisorId, payload.supervisorId, payload.defaultCompanyId, payload.defaultCompanyId],
+      };
+    case "reference_times":
+      return {
+        sql: `AND EXISTS (
+          SELECT 1 FROM app_records c WHERE c.collection = 'companies' AND c.record_id = ? AND c.owner_user_id IS NULL
+        )
+        AND EXISTS (
+          SELECT 1 FROM app_records t WHERE t.collection = 'tasks' AND t.record_id = ? AND t.owner_user_id IS NULL
+        )`,
+        values: [payload.companyId, payload.taskId],
+      };
+    case "objectives":
+      return {
+        sql: `AND (
+          (? = 'employee' AND EXISTS (SELECT 1 FROM users u WHERE u.id = ?))
+          OR (? = 'team' AND EXISTS (
+            SELECT 1 FROM app_records t WHERE t.collection = 'teams' AND t.record_id = ? AND t.owner_user_id IS NULL
+          ))
+        )
+        AND (? = 'all' OR EXISTS (
+          SELECT 1 FROM app_records c WHERE c.collection = 'companies' AND c.record_id = ? AND c.owner_user_id IS NULL
+        ))
+        AND (? = 'all' OR EXISTS (
+          SELECT 1 FROM app_records t WHERE t.collection = 'tasks' AND t.record_id = ? AND t.owner_user_id IS NULL
+        ))`,
+        values: [
+          payload.scopeType, payload.scopeId, payload.scopeType, payload.scopeId,
+          payload.companyId, payload.companyId, payload.taskId, payload.taskId,
+        ],
+      };
+    case "projects":
+      return {
+        sql: `AND NOT EXISTS (
+          SELECT 1 FROM json_each(?) requested
+          WHERE NOT EXISTS (SELECT 1 FROM app_records t WHERE t.collection = 'teams' AND t.record_id = requested.value AND t.owner_user_id IS NULL)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(?) requested
+          WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = requested.value)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(?) requested
+          WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = requested.value)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(?) versions
+          WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = json_extract(versions.value, '$.publishedById'))
+        )`,
+        values: [
+          JSON.stringify(payload.assignedTeamIds),
+          JSON.stringify(payload.addedEmployeeIds),
+          JSON.stringify(payload.excludedEmployeeIds),
+          JSON.stringify(payload.formVersions),
+        ],
+      };
+    default:
+      return { sql: "", values: [] };
+  }
+}
+
+function buildDeleteReferenceGuard(collection: GlobalDataCollection, recordId: string): MutationSqlGuard {
+  if (collection === "companies") {
+    return {
+      sql: `AND NOT EXISTS (
+        SELECT 1 FROM app_records r
+        WHERE (r.collection = 'company_task_map' AND r.record_id = ?)
+          OR (r.collection = 'reference_times' AND json_extract(r.payload, '$.companyId') = ?)
+          OR (r.collection = 'objectives' AND json_extract(r.payload, '$.companyId') = ?)
+          OR (r.collection = 'teams' AND json_extract(r.payload, '$.defaultCompanyId') = ?)
+      )`,
+      values: [recordId, recordId, recordId, recordId],
+    };
+  }
+  if (collection === "tasks") {
+    return {
+      sql: `AND NOT EXISTS (
+        SELECT 1 FROM app_records r
+        WHERE (r.collection = 'reference_times' AND json_extract(r.payload, '$.taskId') = ?)
+          OR (r.collection = 'objectives' AND json_extract(r.payload, '$.taskId') = ?)
+          OR (r.collection = 'company_task_map' AND EXISTS (
+            SELECT 1 FROM json_each(r.payload, '$.taskIds') task WHERE task.value = ?
+          ))
+      )`,
+      values: [recordId, recordId, recordId],
+    };
+  }
+  if (collection === "teams") {
+    return {
+      sql: `AND NOT EXISTS (
+        SELECT 1 FROM app_records r
+        WHERE (r.collection = 'objectives' AND json_extract(r.payload, '$.scopeType') = 'team' AND json_extract(r.payload, '$.scopeId') = ?)
+          OR (r.collection = 'projects' AND EXISTS (
+            SELECT 1 FROM json_each(r.payload, '$.assignedTeamIds') team WHERE team.value = ?
+          ))
+          OR (r.collection = 'schedules' AND json_extract(r.payload, '$.teamId') = ?)
+          OR EXISTS (SELECT 1 FROM users u WHERE json_extract(u.profile_json, '$.teamId') = ?)
+      )`,
+      values: [recordId, recordId, recordId, recordId],
+    };
+  }
+  return { sql: "", values: [] };
+}
+
 function assertPayload(
   collection: GlobalDataCollection,
   recordId: string,
@@ -271,9 +403,10 @@ export function buildGlobalDataMutationStatements(
       const payload = assertPayload(collection, recordId, operation.payload);
       if (existing) throw new Error("DATA_RECORD_ALREADY_EXISTS");
       afterJson = JSON.stringify(payload);
+      const referenceGuard = buildReferenceGuard(collection, recordId, payload);
       statements.push(db.prepare(
-        "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT ?, ?, NULL, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
-      ).bind(collection, recordId, afterJson, now, now, actor.id));
+        "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT ?, ?, NULL, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) " + referenceGuard.sql
+      ).bind(collection, recordId, afterJson, now, now, actor.id, ...referenceGuard.values));
     } else if (operation.operation === "update") {
       const payload = assertPayload(collection, recordId, operation.payload);
       if (!existing) throw new Error("DATA_RECORD_NOT_FOUND");
@@ -284,9 +417,10 @@ export function buildGlobalDataMutationStatements(
       }
       beforeJson = existing.payload;
       afterJson = JSON.stringify(payload);
+      const referenceGuard = buildReferenceGuard(collection, recordId, payload);
       statements.push(db.prepare(
-        "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = ? AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
-      ).bind(afterJson, now, actor.id, collection, recordId, operation.expectedUpdatedAt));
+        "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = ? AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) " + referenceGuard.sql
+      ).bind(afterJson, now, actor.id, collection, recordId, operation.expectedUpdatedAt, ...referenceGuard.values));
     } else if (operation.operation === "delete") {
       if (operation.payload !== undefined) throw new Error("DELETE_PAYLOAD_NOT_ALLOWED");
       if (!existing) throw new Error("DATA_RECORD_NOT_FOUND");
@@ -297,9 +431,10 @@ export function buildGlobalDataMutationStatements(
       }
       beforeJson = existing.payload;
       updatedAt = null;
+      const referenceGuard = buildDeleteReferenceGuard(collection, recordId);
       statements.push(db.prepare(
-        "DELETE FROM app_records WHERE collection = ? AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
-      ).bind(collection, recordId, operation.expectedUpdatedAt));
+        "DELETE FROM app_records WHERE collection = ? AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) " + referenceGuard.sql
+      ).bind(collection, recordId, operation.expectedUpdatedAt, ...referenceGuard.values));
     } else {
       throw new Error("INVALID_MUTATION_OPERATION");
     }
