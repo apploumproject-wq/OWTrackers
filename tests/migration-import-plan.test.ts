@@ -133,7 +133,7 @@ test("normalizes global settings into stable, reversible bootstrap records", () 
 
 test("rejects schedule rows without a userId key even if they contain a legacy id", () => {
   const source = backup();
-  source.owtrackers_schedules_v2 = [{ id: "legacy-schedule-id", teamId: "team-1" }];
+  source.owtrackers_schedules_v2 = [{ id: "legacy-schedule-id", teamId: "team-1" }] as unknown as typeof source.owtrackers_schedules_v2;
   const plan = buildMigrationImportPlan(source, mapping, newUsers);
   assert.equal(plan.valid, false);
   assert.ok(plan.issues.some((issue) => issue.code === "SCHEDULE_USER_ID_REQUIRED"));
