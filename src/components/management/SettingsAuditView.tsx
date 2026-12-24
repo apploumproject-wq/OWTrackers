@@ -15,6 +15,7 @@ import {
 import { formatDateTimeFr } from '../../utils/formatters';
 import { downloadLocalMigrationBackup, parseLocalMigrationBackup, validateLocalMigrationBackup, LocalMigrationValidationReport } from '../../services/localMigrationBackup';
 import { SectionHeader, ThemeSelectorControl } from '../ui/DataPrimitives';
+import { CloudflareMigrationPanel } from './CloudflareMigrationPanel';
 
 interface SettingsAuditViewProps {
   isAdmin: boolean;
@@ -207,11 +208,13 @@ export function SettingsAuditView({
                   {migrationReport.issues.map((issue, index) => <li key={issue.code + '-' + index} className={issue.severity === 'error' ? 'text-xs rounded px-3 py-2 bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300' : 'text-xs rounded px-3 py-2 bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200'}><strong>{issue.severity === 'error' ? 'Erreur' : 'Avertissement'} · {issue.code} :</strong> {issue.message}</li>)}
                 </ul>
               )}
-              <p className="text-[11px] text-slate-500 dark:text-[#C8C2D0]">Rapport de contrôle uniquement. Même si la structure est valide, l’import Cloudflare n’est pas encore activé.</p>
+              <p className="text-[11px] text-slate-500 dark:text-[#C8C2D0]">Rapport de contrôle local. Le parcours Cloudflare séparé ci-dessous permet de se connecter au Worker et de lancer un import sécurisé.</p>
             </div>
           )}
         </section>
       )}
+
+      {isAdmin && <CloudflareMigrationPanel />}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <form
