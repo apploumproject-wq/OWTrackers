@@ -1,4 +1,6 @@
 import { canAccessPlanning, resolveEffectivePermissions } from "./access-control";
+import { filterBootstrapCollection, resolveAccessibleProjectIds, type BootstrapAccount, type BootstrapActor } from "./data-bootstrap";
+import { resolveDataScope, type ScopeRole, type ScopeTeam } from "./data-scope";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -634,6 +636,148 @@ export default {
           throw error;
         }
         return json({ ok: true, user: { ...profile, id: userId, ...after, isPrimaryAdmin: target.is_primary_admin === 1 } });
+      }
+
+      // Read-only, role-filtered bootstrap. Collection names are fixed here;
+      // callers cannot choose arbitrary D1 collections or bypass row filtering.
+      if (request.method === "GET" && path === "/api/data/bootstrap") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+
+        const collectionNames = [
+          "admin_config", "schedules", "outing_requests", "companies", "tasks",
+          "company_task_map", "teams", "reference_times", "objectives",
+          "quality_criteria", "quality_records", "correction_requests",
+          "legacy_audit_logs", "projects", "form_templates", "leaves",
+          "planning_manual_rows", "planning_day_counts", "shift_states", "activities",
+        ];
+        const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM app_records")
+          .first<{ total: number }>();
+        if ((count?.total ?? 0) > 5000) {
+          return json({ error: "bootstrap_too_large", maxRecords: 5000 }, 413);
+        }
+
+        const rawAccounts = await env.DB.prepare(
+          "SELECT id, username, matricule, email, full_name, role, account_status, is_primary_admin, profile_json FROM users"
+        ).all<{
+          id: string; username: string | null; matricule: string | null; email: string | null;
+          full_name: string; role: string; account_status: string; is_primary_admin: number; profile_json: string;
+        }>();
+        const accounts: BootstrapAccount[] = (rawAccounts.results ?? []).map((row) => {
+          let profile: Record<string, unknown> = {};
+          try { profile = JSON.parse(row.profile_json) as Record<string, unknown>; } catch { /* invalid profile remains empty */ }
+          return {
+            id: row.id,
+            role: row.role as ScopeRole,
+            accountStatus: row.account_status,
+            teamId: typeof profile.teamId === "string" ? profile.teamId : null,
+            supervisorId: typeof profile.supervisorId === "string" ? profile.supervisorId : null,
+            matricule: row.matricule,
+          };
+        });
+
+        const storedRows = await env.DB.prepare(
+          "SELECT collection, record_id, owner_user_id, payload FROM app_records ORDER BY collection, record_id LIMIT 5000"
+        ).all<{ collection: string; record_id: string; owner_user_id: string | null; payload: string }>();
+        const parsedRows = (storedRows.results ?? []).flatMap((row) => {
+          if (!collectionNames.includes(row.collection)) return [];
+          try {
+            const parsed: unknown = JSON.parse(row.payload);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+            const value = { ...(parsed as Record<string, unknown>) };
+            if (typeof value.id !== "string") value.id = row.record_id;
+            if ((row.collection === "activities" || row.collection === "shift_states") &&
+                typeof value.userId !== "string" && row.owner_user_id) value.userId = row.owner_user_id;
+            return [{ collection: row.collection, value }];
+          } catch {
+            return [];
+          }
+        });
+
+        const teamRows = parsedRows.filter((row) => row.collection === "teams").map((row) => row.value);
+        const teams: ScopeTeam[] = teamRows.flatMap((value) => {
+          const teamId = typeof value.id === "string" ? value.id : "";
+          const supervisorId = typeof value.supervisorId === "string" ? value.supervisorId : "";
+          return teamId && supervisorId ? [{ id: teamId, supervisorId }] : [];
+        });
+        let actorProfile: Record<string, unknown> = {};
+        try { actorProfile = JSON.parse(actor.profile_json) as Record<string, unknown>; } catch { /* current user profile is empty */ }
+        const actorTeamId = typeof actorProfile.teamId === "string" ? actorProfile.teamId : null;
+        const scope = resolveDataScope({
+          id: actor.id,
+          role: actor.role as ScopeRole,
+          teamId: actorTeamId,
+          supervisorId: typeof actorProfile.supervisorId === "string" ? actorProfile.supervisorId : null,
+        }, accounts, teams);
+
+        const storedPermissions = actor.role === "supervisor"
+          ? await env.DB.prepare("SELECT permission, enabled FROM supervisor_permissions ORDER BY permission")
+              .all<{ permission: string; enabled: number }>()
+          : { results: [] as { permission: string; enabled: number }[] };
+        const permissions = resolveEffectivePermissions(
+          actor.role as "admin" | "manager" | "supervisor" | "employee",
+          storedPermissions.results ?? [],
+        );
+        const planningRow = await env.DB.prepare(
+          "SELECT enabled FROM planning_access WHERE user_id = ?"
+        ).bind(actor.id).first<{ enabled: number }>();
+        const planningAllowed = canAccessPlanning(
+          actor.role as "admin" | "manager" | "supervisor" | "employee",
+          planningRow?.enabled,
+        );
+        const projectRows = parsedRows.filter((row) => row.collection === "projects").map((row) => row.value);
+        const accessibleProjectIds = resolveAccessibleProjectIds(
+          { id: actor.id, role: actor.role as ScopeRole, teamId: actorTeamId },
+          projectRows,
+          accounts,
+          teams,
+        );
+        const bootstrapActor: BootstrapActor = {
+          id: actor.id,
+          role: actor.role as ScopeRole,
+          scope,
+          permissions: new Set(permissions),
+          planningAllowed,
+          accessibleProjectIds,
+          accounts,
+        };
+
+        const data: Record<string, unknown[]> = {};
+        for (const collection of collectionNames) {
+          const values = parsedRows.filter((row) => row.collection === collection).map((row) => row.value);
+          data[collection] = filterBootstrapCollection(collection, values, bootstrapActor);
+        }
+        const visibleAccounts = (rawAccounts.results ?? []).filter((row) =>
+          row.account_status === "actif" &&
+          (actor.role === "admin" || actor.role === "manager" || scope.userIds.has(row.id))
+        ).map((row) => {
+          let profile: Record<string, unknown> = {};
+          try { profile = JSON.parse(row.profile_json) as Record<string, unknown>; } catch { /* invalid profile remains empty */ }
+          return {
+            ...profile,
+            id: row.id,
+            username: row.username ?? undefined,
+            matricule: row.matricule ?? undefined,
+            email: row.email ?? undefined,
+            fullName: row.full_name,
+            role: row.role,
+            isPrimaryAdmin: row.is_primary_admin === 1,
+          };
+        });
+
+        const response = {
+          schemaVersion: 1,
+          actor: userResponse(actor),
+          permissions,
+          canAccessPlanning: planningAllowed,
+          users: visibleAccounts,
+          data,
+          counts: Object.fromEntries(Object.entries(data).map(([key, values]) => [key, values.length])),
+        };
+        if (encoder.encode(JSON.stringify(response)).length > 8 * 1024 * 1024) {
+          return json({ error: "bootstrap_response_too_large", maxBytes: 8 * 1024 * 1024 }, 413);
+        }
+        return json(response);
       }
 
       // Effective permissions are calculated on the server; client-side role
