@@ -104,6 +104,7 @@ test("planning data is hidden unless planning access is enabled", () => {
 test("shared reference data is readable but administrative and unknown collections fail closed", () => {
   const employee = actor("employee", "emp-a");
   assert.equal(filterBootstrapCollection("companies", [{ id: "c1" }], employee).length, 1);
+  assert.equal(filterBootstrapCollection("admin_config", [{ lunchBreakMinutes: 45 }], employee).length, 1);
   assert.deepEqual(filterBootstrapCollection("audit_logs", [{ id: "secret" }], employee), []);
   assert.deepEqual(filterBootstrapCollection("unregistered_collection", [{ id: "secret" }], employee), []);
 });
