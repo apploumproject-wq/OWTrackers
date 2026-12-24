@@ -83,6 +83,130 @@ export function computeLivePresenceSeconds(state: ShiftStateForTransition, nowMs
   return state.presenceSecondsBase + Math.max(0, Math.round((nowMs - anchorMs) / 1000));
 }
 
+export function applyActiveTimerPatch(
+  current: ShiftStateForTransition,
+  patch: Record<string, unknown>,
+): ShiftStateForTransition {
+  const active = current.activeTimer;
+  if (!active) throw new Error("NO_ACTIVE_TIMER");
+  const allowedKeys = new Set([
+    "taskId", "taskTitle", "companyId", "clientName", "dossierRef", "notes",
+    "receptionChannel", "receptionDateTime", "recipientEmail", "teamsRequesterName",
+    "customReason", "customResponses",
+  ]);
+  if (Object.keys(patch).some((key) => !allowedKeys.has(key))) {
+    throw new Error("UNSUPPORTED_TIMER_FIELD");
+  }
+  const next: Record<string, unknown> = { ...active };
+  const setText = (key: string, max: number) => {
+    if (patch[key] === undefined) return;
+    if (typeof patch[key] !== "string" || patch[key].length > max) throw new Error("INVALID_TIMER_FIELD");
+    next[key] = patch[key].trim();
+  };
+
+  setText("dossierRef", 128);
+  setText("notes", 2000);
+  setText("receptionDateTime", 40);
+  setText("teamsRequesterName", 200);
+
+  if (patch.receptionChannel !== undefined) {
+    if (patch.receptionChannel !== "Mail" && patch.receptionChannel !== "Teams") {
+      throw new Error("INVALID_RECEPTION_CHANNEL");
+    }
+    next.receptionChannel = patch.receptionChannel;
+  }
+  if (patch.recipientEmail !== undefined) {
+    if (typeof patch.recipientEmail !== "string" || patch.recipientEmail.length > 254) {
+      throw new Error("INVALID_RECIPIENT_EMAIL");
+    }
+    const email = patch.recipientEmail.trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("INVALID_RECIPIENT_EMAIL");
+    next.recipientEmail = email;
+  }
+
+  if (active.type === "traitement") {
+    const taskSnapshot = Array.isArray(active.projectTasksSnapshot) ? active.projectTasksSnapshot : [];
+    const companySnapshot = Array.isArray(active.projectCompaniesSnapshot) ? active.projectCompaniesSnapshot : [];
+    const taskId = patch.taskId === undefined ? active.taskId : patch.taskId;
+    const companyId = patch.companyId === undefined ? active.companyId : patch.companyId;
+    if (taskSnapshot.length > 0) {
+      const matched = taskSnapshot.find((item) => item && typeof item === "object" &&
+        (item as Record<string, unknown>).id === taskId) as Record<string, unknown> | undefined;
+      if (!matched || typeof matched.name !== "string") throw new Error("INVALID_TIMER_TASK");
+      if (patch.taskTitle !== undefined && patch.taskTitle !== matched.name) throw new Error("INVALID_TIMER_TASK");
+      next.taskId = taskId;
+      next.taskTitle = matched.name;
+    } else {
+      if (patch.taskId !== undefined || patch.taskTitle !== undefined) throw new Error("UNEXPECTED_TIMER_TASK");
+    }
+    if (companySnapshot.length > 0) {
+      const matched = companySnapshot.find((item) => item && typeof item === "object" &&
+        (item as Record<string, unknown>).id === companyId) as Record<string, unknown> | undefined;
+      if (!matched || typeof matched.name !== "string") throw new Error("INVALID_TIMER_COMPANY");
+      if (patch.clientName !== undefined && patch.clientName !== matched.name) throw new Error("INVALID_TIMER_COMPANY");
+      next.companyId = companyId;
+      next.clientName = matched.name;
+    } else {
+      if (patch.companyId !== undefined || patch.clientName !== undefined) throw new Error("UNEXPECTED_TIMER_COMPANY");
+    }
+  } else {
+    setText("taskId", 128);
+    setText("taskTitle", 200);
+    setText("companyId", 128);
+    setText("clientName", 200);
+  }
+
+  if (patch.customReason !== undefined) {
+    if (active.type !== "sortie" || active.outingReason !== "autre" ||
+        typeof patch.customReason !== "string" || patch.customReason.length > 500) {
+      throw new Error("INVALID_OUTING_CUSTOM_REASON");
+    }
+    next.customReason = patch.customReason.trim();
+  }
+
+  if (patch.customResponses !== undefined) {
+    if (active.type !== "traitement" || !patch.customResponses ||
+        typeof patch.customResponses !== "object" || Array.isArray(patch.customResponses)) {
+      throw new Error("INVALID_CUSTOM_RESPONSES");
+    }
+    const fields = Array.isArray(active.formFieldsSnapshot) ? active.formFieldsSnapshot : [];
+    const activeFields = fields.filter((field) => field && typeof field === "object" &&
+      (field as Record<string, unknown>).active === true);
+    const fieldById = new Map(activeFields.map((field) => [
+      String((field as Record<string, unknown>).id),
+      field as Record<string, unknown>,
+    ]));
+    const merged = { ...((active.customResponses ?? {}) as Record<string, unknown>) };
+    for (const [fieldId, value] of Object.entries(patch.customResponses as Record<string, unknown>)) {
+      const field = fieldById.get(fieldId);
+      if (!field) throw new Error("INVALID_CUSTOM_RESPONSE_FIELD");
+      if (field.type === "checkbox") {
+        if (!Array.isArray(value) || value.length > 50 ||
+            value.some((item) => typeof item !== "string" || item.length > 200)) {
+          throw new Error("INVALID_CUSTOM_RESPONSE_VALUE");
+        }
+        const options = Array.isArray(field.options) ? field.options : [];
+        const cleaned = value.map((item) => String(item).trim()).filter(Boolean);
+        if (options.length && cleaned.some((item) => !options.includes(item))) {
+          throw new Error("INVALID_CUSTOM_RESPONSE_OPTION");
+        }
+        merged[fieldId] = cleaned;
+      } else {
+        if (typeof value !== "string" || value.length > 2000) throw new Error("INVALID_CUSTOM_RESPONSE_VALUE");
+        const cleaned = value.trim();
+        if (["select", "radio"].includes(String(field.type))) {
+          const options = Array.isArray(field.options) ? field.options : [];
+          if (options.length && cleaned && !options.includes(cleaned)) throw new Error("INVALID_CUSTOM_RESPONSE_OPTION");
+        }
+        merged[fieldId] = cleaned;
+      }
+    }
+    next.customResponses = merged;
+  }
+
+  return { ...current, activeTimer: next };
+}
+
 export function transitionShiftStatus(
   current: ShiftStateForTransition,
   nextStatus: ShiftServiceStatus,
