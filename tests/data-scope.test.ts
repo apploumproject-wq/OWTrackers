@@ -24,7 +24,7 @@ test("employee scope is limited to own records and own team", () => {
 });
 
 test("supervisor sees only accounts consistently assigned to supervised teams", () => {
-  const scope = resolveDataScope({ id: "sup-a", role: "supervisor" }, accounts, teams);
+  const scope = resolveDataScope({ id: "sup-a", role: "supervisor", teamId: "team-b" }, accounts, teams);
   assert.deepEqual([...scope.userIds].sort(), ["emp-a", "sup-a"]);
   assert.deepEqual([...scope.teamIds], ["team-a"]);
   assert.equal(canAccessScopedRecord(scope, { userId: "emp-a", teamId: "team-a" }), true);
@@ -50,4 +50,16 @@ test("restricted roles cannot access unowned or unassigned records", () => {
   const scope = resolveDataScope({ id: "emp-a", role: "employee", teamId: "team-a" }, accounts, teams);
   assert.equal(canAccessScopedRecord(scope, {}), false);
   assert.equal(canAccessScopedRecord(scope, { teamId: "team-a" }), false);
+});
+
+
+test("inactive actors receive no scope even if their role would otherwise be unrestricted", () => {
+  const adminScope = resolveDataScope({ id: "admin", role: "admin", accountStatus: "desactive" }, accounts, teams);
+  assert.equal(adminScope.unrestricted, false);
+  assert.equal(adminScope.userIds.size, 0);
+  assert.equal(canAccessScopedRecord(adminScope, { userId: "emp-a", teamId: "team-a" }), false);
+
+  const supervisorScope = resolveDataScope({ id: "sup-a", role: "supervisor", accountStatus: "archive" }, accounts, teams);
+  assert.equal(supervisorScope.userIds.size, 0);
+  assert.equal(supervisorScope.teamIds.size, 0);
 });
