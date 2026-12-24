@@ -230,7 +230,7 @@ export function CloudflareMigrationPanel() {
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">Migration vers Cloudflare</h2>
           </div>
           <p className="text-xs text-slate-500 dark:text-[#C8C2D0] mt-1">
-            Connexion Cloudflare distincte de votre session locale. Les données locales restent intactes.
+            Connexion Cloudflare distincte de votre session locale. Cet import ne bascule pas encore l’application : elle continue d’utiliser le stockage local jusqu’au cutover complet.
           </p>
         </div>
         {cloudUser && (
