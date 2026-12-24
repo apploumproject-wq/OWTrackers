@@ -56,7 +56,7 @@ class FakeStatement {
     return null;
   }
   async all<T>(): Promise<{ results?: T[] }> {
-    if (this.query.includes("SELECT chunk_key, received_digest, record_count FROM migration_import_chunks")) {
+    if (this.query.includes("SELECT chunk_key, received_digest, record_count")) {
       return { results: this.state.receipts as T[] };
     }
     return { results: [] };
