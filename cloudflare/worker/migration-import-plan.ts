@@ -201,8 +201,16 @@ export function buildMigrationImportPlan(
     }
     value.forEach((item, index) => {
       const path = sourceKey + "[" + index + "]";
-      if (!isObject(item) || typeof item.id !== "string" || !item.id) {
+      if (!isObject(item)) {
         issues.push({ code: "INVALID_RECORD", path });
+        return;
+      }
+      // Local schedules are keyed by userId and intentionally have no id field.
+      const recordId = collection === "schedules"
+        ? normalized(item.userId)
+        : normalized(item.id);
+      if (!recordId) {
+        issues.push({ code: collection === "schedules" ? "SCHEDULE_USER_ID_REQUIRED" : "INVALID_RECORD", path });
         return;
       }
       const ownerUserId = ownerFor(collection, item);
@@ -215,7 +223,7 @@ export function buildMigrationImportPlan(
         return;
       }
       add("app_records", collection, {
-        recordId: item.id,
+        recordId,
         ownerUserId,
         payload: { ...item },
       }, path);
