@@ -205,3 +205,64 @@ test("rejects unsupported form field types and mismatched current project form v
     operation: "create", collection: "projects", recordId: "project-2", payload: project,
   }], new Map([["projects:project-2", null]]), now, ["aud-invalid-version"]), /INVALID_COLLECTION_PAYLOAD/);
 });
+
+test("embeds D1 reference guards in team, company-task, reference-time, objective and project writes", () => {
+  const { db, captured } = fakeDb();
+  const project = {
+    id: "project-rel", name: "Project", code: "PRJ-REL", description: "", active: true,
+    assignedTeamIds: ["team-rel"], addedEmployeeIds: ["employee-1"], excludedEmployeeIds: [],
+    currentFormVersionId: "form-rel", currentFormVersionNumber: 1,
+    formVersions: [{ id: "form-rel", projectId: "project-rel", versionNumber: 1, fields: [], publishedAt: now, publishedById: "admin-1", publishedByName: "Admin" }],
+    createdAt: now, createdByName: "Admin", updatedAt: now,
+  };
+  const operations = [
+    { operation: "create" as const, collection: "company_task_map" as const, recordId: "company-1", payload: { id: "company-1", taskIds: ["task-1"] } },
+    { operation: "create" as const, collection: "teams" as const, recordId: "team-rel", payload: { id: "team-rel", name: "Team", site: "", supervisorId: "employee-1", supervisorName: "Employee", defaultCompanyId: "company-1", productivityRate: 80, qualityScore: 90 } },
+    { operation: "create" as const, collection: "reference_times" as const, recordId: "ref-rel", payload: { id: "ref-rel", companyId: "company-1", taskId: "task-1", referenceMinutes: 10 } },
+    { operation: "create" as const, collection: "objectives" as const, recordId: "objective-rel", payload: { id: "objective-rel", scopeType: "team", scopeId: "team-rel", companyId: "all", taskId: "all", period: "jour", targetDossiers: 10 } },
+    { operation: "create" as const, collection: "projects" as const, recordId: "project-rel", payload: project },
+  ];
+  const existingRecords = new Map(operations.map((operation) => [
+    operation.collection + ":" + operation.recordId, null,
+  ]));
+  buildGlobalDataMutationStatements(
+    db, admin, operations, existingRecords, now, operations.map((_, index) => "aud-rel-" + index),
+  );
+  assert.match(captured[0].sql, /json_each\(\?\)/);
+  assert.match(captured[0].sql, /collection = 'companies'/);
+  assert.match(captured[3].sql, /FROM users u WHERE u.id = \?/);
+  assert.match(captured[3].sql, /collection = 'companies'/);
+  assert.match(captured[6].sql, /collection = 'companies'/);
+  assert.match(captured[6].sql, /collection = 'tasks'/);
+  assert.match(captured[9].sql, /scopeType/);
+  assert.match(captured[9].sql, /collection = 'teams'/);
+  assert.match(captured[12].sql, /json_each\(\?\)/);
+  assert.match(captured[12].sql, /FROM users u WHERE u.id = requested.value/);
+});
+
+test("deletion of referenced companies, tasks and teams includes a blocking relationship guard", () => {
+  const { db, captured } = fakeDb();
+  const records = [
+    ["companies", "company-1"],
+    ["tasks", "task-1"],
+    ["teams", "team-1"],
+  ] as const;
+  const operations = records.map(([collection, recordId]) => ({
+    operation: "delete" as const,
+    collection,
+    recordId,
+    expectedUpdatedAt: previous,
+  }));
+  const existingRecords = new Map(operations.map((operation) => [
+    operation.collection + ":" + operation.recordId,
+    existing({ id: operation.recordId }),
+  ]));
+  buildGlobalDataMutationStatements(
+    db, admin, operations, existingRecords, now, ["aud-del-1", "aud-del-2", "aud-del-3"],
+  );
+  assert.match(captured[0].sql, /company_task_map/);
+  assert.match(captured[0].sql, /reference_times/);
+  assert.match(captured[3].sql, /json_each/);
+  assert.match(captured[6].sql, /assignedTeamIds/);
+  assert.match(captured[6].sql, /profile_json/);
+});
