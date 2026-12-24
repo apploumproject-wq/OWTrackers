@@ -1,6 +1,6 @@
 # Protocole d'import OWTrackers — conception et garde-fous
 
-Ce document décrit la cible de l'import Cloudflare. **Les routes d'import ne sont pas encore activées** : seule la prévisualisation en lecture seule existe. Le schéma 0004_migration_import_resume.sql prépare les métadonnées nécessaires, sans créer de données métier.
+Ce document décrit le protocole d'import Cloudflare. Le Worker possède maintenant les routes de prévisualisation, préparation, état, réception de lots et finalisation. La préparation crée uniquement le verrou et les métadonnées ; les lots ne sont écrits que lorsqu'un administrateur les envoie. Le parcours React n'est pas encore intégré et aucun import réel ni déploiement n'a été effectué.
 
 ## Principes obligatoires
 
@@ -21,17 +21,17 @@ Le Worker refuse désormais les opérations administratives d'écriture lorsque 
 
 Le contrôle préliminaire donne un refus rapide à l'interface. En complément, les écritures administratives existantes intègrent maintenant le garde-fou directement dans leurs instructions SQL : création/initialisation et modification des comptes, remplacement des permissions superviseur et UPSERT de l'accès planning. Les écritures d'audit sont conditionnées à la mutation protégée, et les routes vérifient qu'une mutation a effectivement été appliquée avant de répondre avec succès. Les écritures de session de révocation sont également liées à la modification de compte.
 
-Cette protection SQL réduit la course au niveau de chaque mutation, mais elle ne remplace pas encore la future acquisition atomique du verrou d'import. La route de préparation devra créer le lot `running` dans une transaction D1 avant toute écriture d'import, puis relire et revalider l'état de destination après acquisition du verrou. Si une écriture administrative a été validée juste avant, cette revalidation devra intégrer son résultat ; si l'import acquiert le verrou en premier, les instructions administratives conditionnelles devront devenir des no-op et leurs routes retourner `503 migration_in_progress`. Aucun endpoint d'import ne doit être activé avant les tests de concurrence de ces deux ordres.
+La protection SQL est complétée par une acquisition atomique du verrou : la préparation crée le lot `running` et son manifeste dans un seul `D1Database.batch()`, puis relit les identités de destination. Si elles ont changé entre le premier relevé et l'acquisition, le lot est marqué `failed` et reste bloquant au lieu d'importer avec un mapping périmé. Les instructions administratives conditionnelles empêchent une écriture concurrente de passer après l'acquisition.
 
 ## Cycle cible
 
 - **Prévisualiser** : envoyer la sauvegarde à /api/migration/preview. Le serveur valide l'enveloppe, les identifiants, les comptes, les relations et les collisions.
 - **Confirmer** : l'écran présente le compte administrateur source et le compte administrateur Cloudflare cible. L'administrateur confirme explicitement cette paire.
-- **Préparer** : le serveur revalide la sauvegarde et le digest, calcule le mapping source→destination, construit un manifeste déterministe des lots et crée un migration_batches avec état running. Le même digest retrouve le même lot au lieu d'en créer un second.
+- **Préparer** : `/api/migration/prepare` revalide la sauvegarde et son digest canonique, exige la confirmation explicite de l'administrateur principal et un mapping complet, construit un manifeste déterministe, puis crée le lot `running`. Le même digest retrouve le lot existant avant de recalculer un mapping susceptible d'avoir changé.
 - **Importer les comptes** : créer uniquement les comptes source classés create_new, avant les données qui les référencent. Les comptes existants et l'administrateur principal ne sont jamais réécrits.
 - **Importer les données** : envoyer les lots dans un ordre fixe. Chaque lot vérifie son empreinte, son index, son nombre d'enregistrements et ses IDs attendus avant d'écrire.
-- **Reprendre** : consulter l'état du lot et renvoyer uniquement les lots sans reçu. Un digest différent pour un lot déjà reçu est une erreur bloquante.
-- **Finaliser** : vérifier que chaque lot attendu possède un reçu, que les comptes existent et que les comptes d'enregistrements sont exacts ; ensuite seulement marquer le lot completed.
+- **Reprendre** : `/api/migration/state` renvoie les reçus confirmés ; `/api/migration/chunk` n'accepte que les lots dont la clé, l'ordre, les IDs, le nombre et le digest correspondent au manifeste. Les lots utilisateurs doivent être reçus avant les lots qui peuvent les référencer. Un digest différent pour un lot déjà reçu est une erreur bloquante.
+- **Finaliser** : `/api/migration/finalize` effectue une transition SQL conditionnelle atomique. Chaque chunk attendu doit avoir exactement un reçu avec le digest et le nombre de lignes attendus ; aucun reçu supplémentaire n'est admis.
 
 ## Tables préparées
 
@@ -56,8 +56,8 @@ Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'aut
 - `cloudflare/worker/migration-import-acquire.ts` réserve le lot `running` et enregistre son manifeste/mapping dans un seul `D1Database.batch()`. La création est conditionnée à l'absence d'un autre lot `running`/`failed`, et le même digest retrouve le lot existant. Un lot `rolled_back` libère bien le digest pour une nouvelle tentative. Ce helper n'est pas encore exposé par une route HTTP.
 - `cloudflare/worker/migration-import-write.ts` prépare les requêtes SQL d'un lot avec des `INSERT` stricts (aucun `UPDATE`, `REPLACE`, `UPSERT` ou `OR IGNORE`). Le reçu d'idempotence est la dernière requête du même `D1Database.batch()`, de sorte qu'une erreur d'insertion ne doit pas accuser réception du lot. Les collisions restent des erreurs, et le module refuse les cibles/collections non autorisées.
 - Compléter et tester ce plan de conversion avec les vraies sauvegardes de référence, puis le brancher aux routes d'import.
-- Implémenter les routes administrateur de préparation, état, réception des lots et finalisation.
-- Ajouter les tests D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte et une finalisation incomplète.
+- Ajouter des tests de routes pour l'état, la réception de chunks et la finalisation ; les tests de préparation, d'acquisition et de finalisation atomique sont déjà présents.
+- Ajouter des tests d'intégration D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte et une finalisation incomplète. Les tests unitaires actuels ne remplacent pas encore ces essais sur D1 réel.
 - Vérifier le schéma et le bootstrap sur une base D1 de test.
 - Construire l'interface d'import avec confirmation explicite, progression et reprise.
 - Ne connecter l'authentification React ni les écritures métier qu'après ces validations.
