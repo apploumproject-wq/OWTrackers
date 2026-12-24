@@ -62,7 +62,7 @@ Le schéma ne stocke pas le contenu des lots. Les routes vérifient l'authentifi
 - Vérifier le schéma et le bootstrap sur une base D1 de test.
 - Renforcer le test HTTP de rollback avec une base D1 de test afin de vérifier le refus atomique lorsque des lignes ont changé depuis l'import.
 - Construire l'interface d'import avec connexion administrateur Cloudflare, confirmation explicite, progression, reprise et retour arrière confirmé.
-- Ne connecter l'authentification React ni les écritures métier qu'après ces validations. `App.tsx` utilise encore le stockage local ; le service de migration n'est pas encore appelé par l'interface.
+- Ne basculer l'authentification principale React ni les écritures métier qu'après ces validations. Le panneau de migration est relié au service Cloudflare, mais `App.tsx` utilise encore le stockage local comme source active.
 
 Aucun import réel, déploiement Cloudflare ou changement de données n'est effectué par cette préparation.
 
