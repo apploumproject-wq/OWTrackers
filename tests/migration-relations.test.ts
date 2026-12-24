@@ -116,3 +116,14 @@ test("rejects projects with missing required relation lists", () => {
   assert.equal(report.valid, false);
   assert.ok(report.issues.some((issue) => issue.code === "MISSING_RELATION_LIST" && issue.path.endsWith(".addedEmployeeIds")));
 });
+
+
+test("requires quality criteria results and leave history arrays", () => {
+  const entries = validEntries();
+  delete (entries.owtrackers_qc_records_v2[0] as any).criteriaResults;
+  (entries.owtrackers_leaves_v1[0] as any).history = "not-an-array";
+  const report = validateMigrationRelations(entries);
+  assert.equal(report.valid, false);
+  assert.ok(report.issues.some((issue) => issue.code === "MISSING_RELATION_LIST" && issue.path.endsWith(".criteriaResults")));
+  assert.ok(report.issues.some((issue) => issue.code === "INVALID_RELATION_LIST" && issue.path.endsWith(".history")));
+});
