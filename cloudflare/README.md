@@ -65,6 +65,21 @@ La création du compte et son entrée d'audit sont écrites ensemble dans D1. Le
 
 **Limite actuelle :** les opérations de suppression définitive ne sont volontairement pas exposées ; la modification, désactivation/réactivation, archivage et réinitialisation du mot de passe sont disponibles côté API, mais ne sont pas encore reliés à l'interface React. La gestion locale React n'est pas encore reliée à cette API. Ne pas considérer cette étape comme une bascule de production.
 
+## API de données — bootstrap en lecture seule
+
+Le Worker expose maintenant `GET /api/data/bootstrap` pour préparer la lecture centralisée depuis D1. Cette route :
+
+- exige une session HttpOnly valide et un compte actif ;
+- ne prend aucun nom de collection fourni par le navigateur ;
+- lit uniquement une liste fixe de collections métier ;
+- applique les filtres de rôle, équipe, projet, propriétaire et accès planning côté Worker ;
+- ne renvoie jamais les hashes de mot de passe, les sessions ou les journaux de sécurité ;
+- refuse les jeux de données dépassant 5 000 enregistrements ou une réponse de 8 Mio, au lieu de renvoyer un résultat partiel.
+
+Les références communes (sociétés, tâches, temps de référence et critères) sont lisibles par les rôles concernés. Les données individuelles sont filtrées par propriétaire ; les projets par affectation ; les données qualité des superviseurs par projets accessibles. Les managers conservent le périmètre multi-équipes actuel. Les collections administratives restent réservées à l'administrateur. Les collections inconnues sont refusées par défaut.
+
+Cette route est strictement en lecture seule. Elle ne réalise aucun import, ne modifie aucune donnée D1 et ne remplace pas encore les lectures/écritures localStorage du frontend. Les mutations métier, la validation d'intégrité complète et les tests d'intégration Worker/D1 restent à faire avant toute connexion des écrans React.
+
 ## API de permissions (préparation)
 
 Toutes ces routes utilisent la session HttpOnly OWTrackers et vérifient l'origine de la requête. Les changements de configuration sont réservés au rôle `admin`.
