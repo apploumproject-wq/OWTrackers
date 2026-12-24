@@ -437,7 +437,8 @@ async function main() {
   assert.equal(preservedState.response.status, 200);
   assert.equal(preservedState.data.status, "completed");
 
-  const createdEmployee = await api("/api/users", "POST", {
+  const createEmployeeBody = {
+    operationId: "operation-create-schedule-employee-001",
     matricule: "SCHEDULE-EMP-001",
     fullName: "Schedule Employee",
     role: "employee",
@@ -450,9 +451,20 @@ async function main() {
       plannedEnd: "17:00",
       restDays: ["Samedi", "Dimanche"],
     },
-  }, cookie);
+  };
+  const createdEmployee = await api("/api/users", "POST", createEmployeeBody, cookie);
   assert.equal(createdEmployee.response.status, 201, JSON.stringify(createdEmployee.data));
   const createdEmployeeId = createdEmployee.data.user.id as string;
+  const replayedEmployee = await api("/api/users", "POST", createEmployeeBody, cookie);
+  assert.equal(replayedEmployee.response.status, 200, JSON.stringify(replayedEmployee.data));
+  assert.equal(replayedEmployee.data.replayed, true);
+  assert.equal(replayedEmployee.data.user.id, createdEmployeeId);
+  const conflictingEmployeeReplay = await api("/api/users", "POST", {
+    ...createEmployeeBody,
+    matricule: "SCHEDULE-EMP-DIFFERENT",
+  }, cookie);
+  assert.equal(conflictingEmployeeReplay.response.status, 409);
+  assert.equal(conflictingEmployeeReplay.data.error, "operation_id_conflict");
   const scheduleBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
   assert.equal(scheduleBootstrap.response.status, 200, JSON.stringify(scheduleBootstrap.data));
   const createdSchedule = scheduleBootstrap.data.data.schedules.find((item: any) => item.userId === createdEmployeeId);
@@ -462,6 +474,7 @@ async function main() {
   assert.equal(createdSchedule.isCustom, true);
 
   const invalidTeamEmployee = await api("/api/users", "POST", {
+    operationId: "operation-invalid-team-employee-001",
     matricule: "SCHEDULE-EMP-002",
     fullName: "Invalid Team Employee",
     role: "employee",
@@ -472,6 +485,7 @@ async function main() {
   assert.equal(invalidTeamEmployee.data.error, "invalid_team");
 
   const createdManager = await api("/api/users", "POST", {
+    operationId: "operation-create-manager-001",
     username: "teammanager",
     matricule: "MANAGER-001",
     fullName: "Team Manager",
@@ -490,6 +504,7 @@ async function main() {
   const managerCookie = managerCookieHeader.split(";")[0];
 
   const managerCreatedEmployee = await api("/api/users", "POST", {
+    operationId: "operation-manager-create-employee-001",
     matricule: "MANAGER-EMP-001",
     fullName: "Manager Created Employee",
     role: "employee",
@@ -499,6 +514,7 @@ async function main() {
   assert.equal(managerCreatedEmployee.response.status, 201, JSON.stringify(managerCreatedEmployee.data));
 
   const managerCannotCreateManager = await api("/api/users", "POST", {
+    operationId: "operation-manager-create-manager-001",
     matricule: "MANAGER-002",
     fullName: "Second Manager",
     role: "manager",
