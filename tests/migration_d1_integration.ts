@@ -188,6 +188,59 @@ async function main() {
   assert.equal(restoredBootstrap.data.data.companies.length, 0);
   assert.equal(restoredBootstrap.data.users.length, 1);
 
+  const createdCompany = await api("/api/data/mutations", "POST", {
+    operations: [{
+      operation: "create",
+      collection: "companies",
+      recordId: "company-2",
+      payload: { id: "company-2", name: "Temporary Company" },
+    }],
+  }, cookie);
+  assert.equal(createdCompany.response.status, 200, JSON.stringify(createdCompany.data));
+  const createVersion = createdCompany.data.results[0].updatedAt as string;
+  assert.ok(createVersion);
+
+  const updatedCompany = await api("/api/data/mutations", "POST", {
+    operations: [{
+      operation: "update",
+      collection: "companies",
+      recordId: "company-2",
+      payload: { id: "company-2", name: "Updated Temporary Company" },
+      expectedUpdatedAt: createVersion,
+    }],
+  }, cookie);
+  assert.equal(updatedCompany.response.status, 200, JSON.stringify(updatedCompany.data));
+  const updateVersion = updatedCompany.data.results[0].updatedAt as string;
+  assert.ok(updateVersion);
+  assert.notEqual(updateVersion, createVersion);
+
+  const staleUpdate = await api("/api/data/mutations", "POST", {
+    operations: [{
+      operation: "update",
+      collection: "companies",
+      recordId: "company-2",
+      payload: { id: "company-2", name: "Stale overwrite" },
+      expectedUpdatedAt: createVersion,
+    }],
+  }, cookie);
+  assert.equal(staleUpdate.response.status, 409);
+  assert.equal(staleUpdate.data.error, "data_record_version_conflict");
+
+  const deletedCompany = await api("/api/data/mutations", "POST", {
+    operations: [{
+      operation: "delete",
+      collection: "companies",
+      recordId: "company-2",
+      expectedUpdatedAt: updateVersion,
+    }],
+  }, cookie);
+  assert.equal(deletedCompany.response.status, 200, JSON.stringify(deletedCompany.data));
+  assert.equal(deletedCompany.data.results[0].updatedAt, null);
+
+  const afterGlobalMutations = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  assert.equal(afterGlobalMutations.response.status, 200);
+  assert.equal(afterGlobalMutations.data.data.companies.length, 0);
+
   const retryPrepare = await api("/api/migration/prepare", "POST", prepareBody, cookie);
   assert.equal(retryPrepare.response.status, 201, JSON.stringify(retryPrepare.data));
   const retryBatchId = retryPrepare.data.batchId as string;
