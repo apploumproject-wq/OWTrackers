@@ -437,6 +437,40 @@ async function main() {
   assert.equal(preservedState.response.status, 200);
   assert.equal(preservedState.data.status, "completed");
 
+  const createdEmployee = await api("/api/users", "POST", {
+    matricule: "SCHEDULE-EMP-001",
+    fullName: "Schedule Employee",
+    role: "employee",
+    password: "Schedule-Employee-Password-2026!",
+    profile: {
+      site: "Siège",
+      teamId: "",
+      supervisorId: "",
+      plannedStart: "08:30",
+      plannedEnd: "17:00",
+      restDays: ["Samedi", "Dimanche"],
+    },
+  }, cookie);
+  assert.equal(createdEmployee.response.status, 201, JSON.stringify(createdEmployee.data));
+  const createdEmployeeId = createdEmployee.data.user.id as string;
+  const scheduleBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  assert.equal(scheduleBootstrap.response.status, 200, JSON.stringify(scheduleBootstrap.data));
+  const createdSchedule = scheduleBootstrap.data.data.schedules.find((item: any) => item.userId === createdEmployeeId);
+  assert.ok(createdSchedule);
+  assert.equal(createdSchedule.teamId, "");
+  assert.equal(createdSchedule.employeeName, "Schedule Employee");
+  assert.equal(createdSchedule.isCustom, false);
+
+  const invalidTeamEmployee = await api("/api/users", "POST", {
+    matricule: "SCHEDULE-EMP-002",
+    fullName: "Invalid Team Employee",
+    role: "employee",
+    password: "Schedule-Employee-Password-2026!",
+    profile: { teamId: "missing-team", plannedStart: "08:30", plannedEnd: "17:00" },
+  }, cookie);
+  assert.equal(invalidTeamEmployee.response.status, 400);
+  assert.equal(invalidTeamEmployee.data.error, "invalid_team");
+
   console.log("Local D1 migration integration checks passed.");
 }
 
