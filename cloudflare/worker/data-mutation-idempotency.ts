@@ -33,16 +33,15 @@ export async function digestDataMutationRequest(operations: readonly unknown[]):
 }
 
 
-/** Keyed fingerprint for sensitive values: stable across retries, not a fast offline password hash. */
-export async function keyedMutationFingerprint(secret: string, value: string): Promise<string> {
-  if (secret.length < 32) throw new Error("INVALID_MUTATION_FINGERPRINT_SECRET");
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
+/** Stable, salted PBKDF2 fingerprint for sensitive values in idempotency digests. */
+export async function saltedMutationFingerprint(value: string, saltSeed: string): Promise<string> {
+  if (saltSeed.length < 16) throw new Error("INVALID_MUTATION_FINGERPRINT_SALT");
+  const salt = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(saltSeed))).slice(0, 16);
+  const material = await crypto.subtle.importKey("raw", encoder.encode(value), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" },
+    material,
+    256,
   );
-  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(value));
-  return toHex(new Uint8Array(signature));
+  return toHex(new Uint8Array(bits));
 }
