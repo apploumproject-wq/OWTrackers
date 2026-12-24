@@ -59,8 +59,8 @@ export async function acquireMigrationBatch(
   }
 
   const existing = await db.prepare(
-    "SELECT id, status FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back' LIMIT 1",
-  ).bind(request.sourceDigest).first<{ id: string; status: string }>();
+    "SELECT b.id, b.status, s.batch_id FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.source_digest = ? AND b.status <> 'rolled_back' LIMIT 1",
+  ).bind(request.sourceDigest).first<{ id: string; status: string; batch_id: string }>();
   if (existing) {
     if (!["running", "failed", "completed"].includes(existing.status)) {
       throw new Error("INVALID_EXISTING_MIGRATION_STATUS");
@@ -96,8 +96,8 @@ export async function acquireMigrationBatch(
     }
   } catch (error) {
     const winner = await db.prepare(
-      "SELECT id, status FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back' LIMIT 1",
-    ).bind(request.sourceDigest).first<{ id: string; status: string }>();
+      "SELECT b.id, b.status, s.batch_id FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.source_digest = ? AND b.status <> 'rolled_back' LIMIT 1",
+    ).bind(request.sourceDigest).first<{ id: string; status: string; batch_id: string }>();
     if (winner && ["running", "failed", "completed"].includes(winner.status)) {
       return {
         status: "existing",
@@ -114,8 +114,8 @@ export async function acquireMigrationBatch(
     .first<{ id: string; status: string; batch_id: string | null }>();
   if (!created || created.status !== "running" || created.batch_id !== request.batchId) {
     const winner = await db.prepare(
-      "SELECT id, status FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back' LIMIT 1",
-    ).bind(request.sourceDigest).first<{ id: string; status: string }>();
+      "SELECT b.id, b.status, s.batch_id FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.source_digest = ? AND b.status <> 'rolled_back' LIMIT 1",
+    ).bind(request.sourceDigest).first<{ id: string; status: string; batch_id: string }>();
     if (winner && ["running", "failed", "completed"].includes(winner.status)) {
       return {
         status: "existing",
