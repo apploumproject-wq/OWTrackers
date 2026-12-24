@@ -67,3 +67,30 @@ test("rejects invalid timestamps and statuses", () => {
   assert.throws(() => transitionShiftStatus(current, "present", "not-a-date"), /INVALID_SHIFT_TRANSITION_TIMESTAMP/);
   assert.equal(computeLivePresenceSeconds(current, Date.parse(now)), 0);
 });
+
+test("parses legacy shift payloads with omitted optional counters and timers", async () => {
+  const { parseShiftStatePayload } = await import("../cloudflare/worker/shift-state");
+  const parsed = parseShiftStatePayload(JSON.stringify({
+    userId: "employee-1",
+    serviceStatus: "present",
+    shiftStartTime: now,
+  }), "employee-1");
+  assert.equal(parsed.presenceSecondsBase, 0);
+  assert.equal(parsed.productiveSecondsBase, 0);
+  assert.equal(parsed.activeTimer, null);
+  assert.equal(parsed.presenceAnchorAt, null);
+});
+
+test("rejects shift payloads owned by another user or with invalid counters", async () => {
+  const { parseShiftStatePayload } = await import("../cloudflare/worker/shift-state");
+  assert.throws(
+    () => parseShiftStatePayload(JSON.stringify({ userId: "other", serviceStatus: "absent" }), "employee-1"),
+    /INVALID_SHIFT_STATE/,
+  );
+  assert.throws(
+    () => parseShiftStatePayload(JSON.stringify({
+      userId: "employee-1", serviceStatus: "present", presenceSecondsBase: -1,
+    }), "employee-1"),
+    /INVALID_SHIFT_STATE/,
+  );
+});
