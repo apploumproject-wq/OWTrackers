@@ -14,7 +14,7 @@ This directory contains the first isolated Cloudflare deployment foundation.
 4. Apply the schema to a test database before any production database.
 5. Verify `/api/health` and `/api/ready` before adding authenticated routes.
 
-This foundation is not yet a production application API. Business-data routes, authentication, session cookies, authorization checks, import/export and rate limiting must be implemented and tested before connecting the React frontend.
+This foundation is not yet a production application. Authentication/session routes, user administration, read-only data bootstrap and resumable migration import/rollback routes now exist, but they still need real D1 integration tests. Business-data mutations, complete operation-level authorization, rate limiting and the main React auth/data cutover must be implemented and tested before production.
 
 ## Authentication API foundation
 
