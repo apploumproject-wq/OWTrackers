@@ -172,7 +172,9 @@ export const cloudflareMigrationService = {
   async prepareBackup(
     backup: LocalMigrationBackupV1,
     preview: CloudflareMigrationPreview,
+    confirmPrimaryAdmin: boolean,
   ): Promise<{ batch: CloudflareMigrationBatch; plan: ReturnType<typeof buildMigrationImportPlan>; manifest: MigrationImportManifest }> {
+    if (!confirmPrimaryAdmin) throw new Error("La confirmation explicite de l’administrateur principal est obligatoire.");
     if (!preview.valid) throw new Error("La sauvegarde doit être valide avant la préparation.");
     const mapping = buildConfirmedMapping(backup, preview);
     const plan = buildMigrationImportPlan(backup.entries, mapping.userMapping, mapping.newUserTargetIds);
@@ -229,9 +231,10 @@ export const cloudflareMigrationService = {
   async importBackup(
     backup: LocalMigrationBackupV1,
     preview: CloudflareMigrationPreview,
+    confirmPrimaryAdmin: boolean,
     onProgress?: (progress: CloudflareMigrationProgress) => void,
   ): Promise<{ batchId: string; alreadyCompleted: boolean }> {
-    const { batch, plan, manifest } = await cloudflareMigrationService.prepareBackup(backup, preview);
+    const { batch, plan, manifest } = await cloudflareMigrationService.prepareBackup(backup, preview, confirmPrimaryAdmin);
     if (batch.status === "completed") return { batchId: batch.batchId, alreadyCompleted: true };
     const state = await cloudflareMigrationService.getBatchState(batch.batchId);
     if (state.chunkCount !== manifest.chunks.length ||
