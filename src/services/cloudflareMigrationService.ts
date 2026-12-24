@@ -234,6 +234,19 @@ export const cloudflareMigrationService = {
     const { batch, plan, manifest } = await this.prepareBackup(backup, preview);
     if (batch.status === "completed") return { batchId: batch.batchId, alreadyCompleted: true };
     const state = await this.getBatchState(batch.batchId);
+    if (state.chunkCount !== manifest.chunks.length ||
+        state.totalRecordCount !== manifest.totalRecordCount ||
+        state.chunks.length !== manifest.chunks.length ||
+        manifest.chunks.some((expected) => {
+          const actual = state.chunks.find((item) => item.chunkKey === expected.chunkKey);
+          return !actual || actual.recordCount !== expected.recordCount;
+        })) {
+      throw new CloudflareMigrationPreviewError(
+        "L'état serveur ne correspond pas au manifeste local de cette sauvegarde.",
+        409,
+        "migration_state_manifest_mismatch",
+      );
+    }
     const stateByKey = new Map(state.chunks.map((chunk) => [chunk.chunkKey, chunk]));
     let importedChunkCount = state.importedChunkCount;
     let importedRecordCount = state.importedRecordCount;
