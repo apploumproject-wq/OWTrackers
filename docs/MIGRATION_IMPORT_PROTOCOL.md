@@ -44,6 +44,7 @@ Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'aut
 ## Ce qui reste à faire avant l'import réel
 
 - `cloudflare/worker/migration-import-plan.ts` fournit maintenant un premier convertisseur pur : il remappe les identités, sépare les comptes à créer des comptes existants, convertit les clés métier autorisées et construit des lots déterministes. Il n'effectue aucune écriture et conserve les hashes uniquement dans les objets internes destinés à l'insertion D1.
+- `cloudflare/worker/migration-import-manifest.ts` construit un manifeste déterministe contenant uniquement les clés de lots, les cibles, les IDs, les nombres et les empreintes SHA-256. Les contenus métier et les hashes de mots de passe ne sont pas stockés dans le manifeste ; chaque lot renvoyé peut être comparé à son empreinte avant écriture.
 - Compléter et tester ce plan de conversion avec les vraies sauvegardes de référence, puis le brancher aux routes d'import.
 - Implémenter les routes administrateur de préparation, état, réception des lots et finalisation.
 - Ajouter les tests D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte et une finalisation incomplète.
