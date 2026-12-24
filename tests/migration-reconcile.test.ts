@@ -53,6 +53,7 @@ test("a missing password hash requires a reset instead of inventing credentials"
   };
   const plan = buildAccountReconciliationPlan([sourceAdmin, source], destination);
   assert.equal(plan.items[1].passwordStrategy, "reset_required");
+  assert.equal(plan.safeToPrepare, false);
 });
 
 test("identifier matches to multiple destination users fail closed", () => {
@@ -103,4 +104,15 @@ test("duplicate source identifiers and a missing destination primary admin block
   assert.equal(plan.safeToPrepare, false);
   assert.ok(plan.errors.some((error) => error.startsWith("SOURCE_IDENTIFIER_DUPLICATE:")));
   assert.ok(plan.errors.includes("DESTINATION_PRIMARY_ADMIN_MISSING"));
+});
+
+
+test("cross-field collisions between source accounts are rejected", () => {
+  const plan = buildAccountReconciliationPlan([
+    sourceAdmin,
+    { id: "source-a", username: "shared-id", role: "employee", passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
+    { id: "source-b", email: "shared-id", role: "employee", passwordHash: "c".repeat(32) + "$" + "d".repeat(64) },
+  ], destination);
+  assert.equal(plan.safeToPrepare, false);
+  assert.ok(plan.errors.includes("SOURCE_CROSS_FIELD_IDENTIFIER_COLLISION:shared-id"));
 });
