@@ -371,6 +371,13 @@ test("planning client exposes manual row, day count and access mutations", async
     });
   }) as typeof fetch;
   try {
+    await cloudflareDataService.saveEmployeeSchedule("operation-schedule-client-0001", {
+      userId: "employee-1",
+      plannedStart: "08:00",
+      plannedEnd: "16:00",
+      restDays: ["Samedi", "Dimanche"],
+      isCustom: true,
+    });
     await cloudflareDataService.savePlanningManualRow("operation-planning-row-client-0001", {
       weekStartYmd: "2026-12-21",
       dateYmd: "2026-12-22",
@@ -386,6 +393,7 @@ test("planning client exposes manual row, day count and access mutations", async
     await cloudflareDataService.deletePlanningManualRow("operation-planning-delete-client-0001", "2026-12-22", 10);
     await cloudflareDataService.setPlanningAccess("operation-planning-access-client-0001", "employee-1", true);
     assert.deepEqual(requests.map((request) => request.url), [
+      "/api/schedules/save",
       "/api/planning/manual-row",
       "/api/planning/day-row/add",
       "/api/planning/manual-row/delete",
