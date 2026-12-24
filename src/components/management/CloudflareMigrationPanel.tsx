@@ -301,6 +301,7 @@ export function CloudflareMigrationPanel() {
                   <input type="file" accept=".json,application/json" onChange={handleSelectBackup} disabled={busy} className="sr-only" />
                 </label>
                 {fileName && <p className="text-xs text-slate-500 dark:text-[#C8C2D0]">{fileName}</p>}
+                <p className="text-[11px] text-slate-500 dark:text-[#C8C2D0]">Le fichier complet, y compris les données de comptes nécessaires à la migration, est transmis au Worker Cloudflare pour validation. La prévisualisation ne fait aucune écriture ; l’import commence uniquement après confirmation.</p>
               </div>
 
               {localReport && (
