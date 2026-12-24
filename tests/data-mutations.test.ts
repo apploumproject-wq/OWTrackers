@@ -11,6 +11,9 @@ const previous = "2026-12-24T11:00:00.000Z";
 const admin = { id: "admin-1", role: "admin" as const };
 const manager = { id: "manager-1", role: "manager" as const };
 const employee = { id: "employee-1", role: "employee" as const };
+const companyPayload = (id: string, name: string) => ({
+  id, name, archived: false, createdAt: now,
+});
 
 function fakeDb() {
   const captured: Array<{ sql: string; values: unknown[] }> = [];
@@ -39,7 +42,7 @@ test("creates a global record with a migration guard, changes assertion and serv
   const { db, captured } = fakeDb();
   const result = buildGlobalDataMutationStatements(db, admin, [{
     operation: "create", collection: "companies", recordId: "company-1",
-    payload: { id: "company-1", name: "Company One" },
+    payload: companyPayload("company-1", "Company One"),
   }], new Map([["companies:company-1", null]]), now, ["aud-1"]);
 
   assert.equal(result.statements.length, 3);
@@ -58,8 +61,8 @@ test("updates require the exact expected version and preserve server ownership",
   const { db, captured } = fakeDb();
   const result = buildGlobalDataMutationStatements(db, manager, [{
     operation: "update", collection: "companies", recordId: "company-1",
-    payload: { id: "company-1", name: "Renamed" }, expectedUpdatedAt: previous,
-  }], new Map([["companies:company-1", existing({ id: "company-1", name: "Old" })]]), now, ["aud-2"]);
+    payload: companyPayload("company-1", "Renamed"), expectedUpdatedAt: previous,
+  }], new Map([["companies:company-1", existing(companyPayload("company-1", "Old"))]]), now, ["aud-2"]);
 
   assert.equal(result.statements.length, 3);
   assert.match(captured[0].sql, /^UPDATE app_records/);
@@ -121,4 +124,31 @@ test("rejects unsupported collections and malformed mutation timestamps", () => 
   assert.throws(() => buildGlobalDataMutationStatements(db, admin, [{
     operation: "create", collection: "companies", recordId: "company-1", payload: { id: "company-1" },
   }], new Map([["companies:company-1", null]]), "now", ["aud-13"]), /INVALID_MUTATION_TIMESTAMP/);
+});
+
+test("rejects malformed collection payloads and non-canonical admin config IDs", () => {
+  const { db } = fakeDb();
+  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [{
+    operation: "create", collection: "companies", recordId: "company-1",
+    payload: { ...companyPayload("company-1", "Company"), archived: "false" },
+  }], new Map([["companies:company-1", null]]), now, ["aud-14"]), /INVALID_COLLECTION_PAYLOAD/);
+
+  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [{
+    operation: "create", collection: "reference_times", recordId: "ref-1",
+    payload: { id: "ref-1", companyId: "company-1", taskId: "task-1", referenceMinutes: 0 },
+  }], new Map([["reference_times:ref-1", null]]), now, ["aud-15"]), /INVALID_COLLECTION_PAYLOAD/);
+
+  const config = {
+    id: "__global__", lunchBreakMinutes: 60, morningBreakMinutes: 20,
+    afternoonBreakMinutes: 20, lateToleranceMinutes: 5,
+  };
+  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [{
+    operation: "create", collection: "admin_config", recordId: "global",
+    payload: { ...config, id: "global" },
+  }], new Map([["admin_config:global", null]]), now, ["aud-16"]), /INVALID_ADMIN_CONFIG_ID/);
+
+  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [{
+    operation: "create", collection: "admin_config", recordId: "__global__",
+    payload: { ...config, lunchBreakMinutes: 500 },
+  }], new Map([["admin_config:__global__", null]]), now, ["aud-17"]), /INVALID_COLLECTION_PAYLOAD/);
 });
