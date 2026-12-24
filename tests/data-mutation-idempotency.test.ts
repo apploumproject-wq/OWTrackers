@@ -4,7 +4,7 @@ import {
   canonicalMutationJson,
   digestDataMutationRequest,
   isValidDataMutationOperationId,
-  keyedMutationFingerprint,
+  saltedMutationFingerprint,
 } from "../cloudflare/worker/data-mutation-idempotency";
 
 test("operation IDs are bounded and use a safe stable character set", () => {
@@ -36,10 +36,10 @@ test("request digest is stable for equivalent JSON and changes with content", as
 
 
 test("sensitive request fingerprints are stable and keyed by the Worker secret", async () => {
-  const first = await keyedMutationFingerprint("a".repeat(40), "password-value");
-  const retry = await keyedMutationFingerprint("a".repeat(40), "password-value");
-  const otherSecret = await keyedMutationFingerprint("b".repeat(40), "password-value");
+  const first = await saltedMutationFingerprint("password-value", "actor-123:operation-123456:user-create");
+  const retry = await saltedMutationFingerprint("password-value", "actor-123:operation-123456:user-create");
+  const otherSalt = await saltedMutationFingerprint("password-value", "actor-123:operation-654321:user-create");
   assert.equal(first, retry);
-  assert.notEqual(first, otherSecret);
-  await assert.rejects(keyedMutationFingerprint("short", "password-value"), /INVALID_MUTATION_FINGERPRINT_SECRET/);
+  assert.notEqual(first, otherSalt);
+  await assert.rejects(saltedMutationFingerprint("password-value", "short"), /INVALID_MUTATION_FINGERPRINT_SALT/);
 });
