@@ -39,13 +39,17 @@ export function remapMigrationUserIds(
 ): UserIdRemapResult {
   const issues: UserIdRemapIssue[] = [];
   const mapping = new Map<string, string>();
+  const targetOwners = new Map<string, string>();
   for (const [sourceId, targetId] of Object.entries(sourceToTargetUserIds)) {
     if (!sourceId.trim() || !targetId.trim()) {
       issues.push({ code: "EMPTY_USER_MAPPING", path: sourceId || "(empty)", sourceUserId: sourceId });
     } else if (mapping.has(sourceId)) {
       issues.push({ code: "DUPLICATE_USER_MAPPING", path: sourceId, sourceUserId: sourceId });
+    } else if (targetOwners.has(targetId) && targetOwners.get(targetId) !== sourceId) {
+      issues.push({ code: "DUPLICATE_TARGET_USER_MAPPING", path: targetId, sourceUserId: sourceId });
     } else {
       mapping.set(sourceId, targetId);
+      targetOwners.set(targetId, sourceId);
     }
   }
 
