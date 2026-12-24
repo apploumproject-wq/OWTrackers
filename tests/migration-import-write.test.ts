@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildImportChunkStatements } from "../cloudflare/worker/migration-import-write";
+import type { MigrationImportChunk } from "../cloudflare/worker/migration-import-plan";
+
+function fakeDb() {
+  const captured: Array<{ sql: string; values: unknown[] }> = [];
+  return {
+    captured,
+    db: {
+      prepare(sql: string) {
+        return {
+          bind(...values: unknown[]) {
+            captured.push({ sql, values });
+            return { bind() { throw new Error("unexpected rebind"); } };
+          },
+        };
+      },
+    },
+  };
+}
+
+const digest = "a".repeat(64);
+const base = {
+  chunkKey: "app_records:companies:0",
+  target: "app_records" as const,
+  collection: "companies",
+  chunkIndex: 0,
+  records: [{ recordId: "company-1", ownerUserId: null, payload: { id: "company-1", name: "A" } }],
+};
+
+test("app record chunk writes use INSERT-only statements and append an idempotency receipt", () => {
+  const { db, captured } = fakeDb();
+  const statements = buildImportChunkStatements(db, "batch-1", base, digest, "admin-1", "2026-01-01T00:00:00.000Z");
+  assert.equal(statements.length, 2);
+  assert.match(captured[0].sql, /^INSERT INTO app_records/);
+  assert.match(captured[1].sql, /^INSERT INTO migration_import_chunks/);
+  assert.equal(captured[0].values[0], "companies");
+  assert.equal(captured[0].values[1], "company-1");
+  assert.equal(captured[1].values[1], base.chunkKey);
+  assert.equal(captured[1].values[2], digest);
+  assert.ok(captured.every(({ sql }) => !/UPDATE|REPLACE|ON CONFLICT|OR IGNORE/i.test(sql)));
+});
+
+test("new-user writes never import the primary administrator", () => {
+  const { db, captured } = fakeDb();
+  const chunk: MigrationImportChunk = {
+    chunkKey: "users:users:0", target: "users", collection: "users", chunkIndex: 0,
+    records: [{
+      recordId: "employee-1", ownerUserId: null,
+      payload: {
+        id: "employee-1", username: "employee", username_normalized: "employee",
+        matricule: null, matricule_normalized: null, email: null, email_normalized: null,
+        full_name: "Employee", role: "employee", account_status: "actif",
+        is_primary_admin: 0, password_hash: "legacy-hash", profile_json: "{}",
+      },
+    }],
+  };
+  buildImportChunkStatements(db, "batch-1", chunk, digest, "admin-1", "2026-01-01T00:00:00.000Z");
+  assert.match(captured[0].sql, /^INSERT INTO users/);
+  assert.match(captured[0].sql, /is_primary_admin, password_hash/);
+  assert.equal(captured[0].values[0], "employee-1");
+  assert.equal(captured[0].values.includes("legacy-hash"), true);
+});
+
+test("permission and planning records are insert-only and strictly validated", () => {
+  const permissions = fakeDb();
+  buildImportChunkStatements(permissions.db, "batch-1", {
+    chunkKey: "supervisor_permissions:supervisor_permissions:0",
+    target: "supervisor_permissions", collection: "supervisor_permissions", chunkIndex: 0,
+    records: [{ recordId: "manage:quality", ownerUserId: null, payload: { permission: "manage:quality", enabled: 1 } }],
+  }, digest, "admin-1", "2026-01-01T00:00:00.000Z");
+  assert.match(permissions.captured[0].sql, /^INSERT INTO supervisor_permissions/);
+
+  const planning = fakeDb();
+  assert.throws(() => buildImportChunkStatements(planning.db, "batch-1", {
+    chunkKey: "planning_access:planning_access:0",
+    target: "planning_access", collection: "planning_access", chunkIndex: 0,
+    records: [{ recordId: "employee-1", ownerUserId: "employee-1", payload: { userId: "employee-1", enabled: 0 } }],
+  }, digest, "admin-1", "2026-01-01T00:00:00.000Z"), /INVALID_PLANNING_ACCESS_RECORD/);
+});
+
+test("rejects unsupported targets, empty chunks and malformed digests", () => {
+  const { db } = fakeDb();
+  assert.throws(() => buildImportChunkStatements(db, "batch-1", { ...base, records: [] }, digest, "admin-1", "now"), /INVALID_CHUNK_SIZE/);
+  assert.throws(() => buildImportChunkStatements(db, "batch-1", base, "bad", "admin-1", "now"), /INVALID_CHUNK_DIGEST/);
+  assert.throws(() => buildImportChunkStatements(db, "batch-1", { ...base, target: "users" }, digest, "admin-1", "now"), /UNSUPPORTED_IMPORT_TARGET/);
+});
