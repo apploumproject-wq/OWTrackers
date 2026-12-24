@@ -480,6 +480,7 @@ export default {
           readyForImport: report.errors.length === 0 && accountReconciliation.safeToPrepare && remapping.valid && relationshipReport.valid,
           accountReconciliation,
           remappingPlan,
+          relationshipReport,
           warnings: ["SERVER_PREVIEW_ONLY", "PRIMARY_ADMIN_CONFIRMATION_REQUIRED", "NO_DATA_WRITTEN"],
         });
       }
