@@ -604,9 +604,9 @@ export default {
               ).bind(userId, username, username.toLowerCase(), matricule || null, matricule ? matricule.toLowerCase() : null,
                 email || null, email || null, fullName, role, passwordHash, JSON.stringify(profile), now, now),
               env.DB.prepare(
-                "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) VALUES (?, ?, ?, 'user', ?, ?, ?)"
+                "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) SELECT ?, ?, ?, 'user', ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
               ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, "user.create", userId,
-                JSON.stringify({ username, matricule: matricule || null, email: email || null, fullName, role, accountStatus: "actif" }), now),
+                JSON.stringify({ username, matricule: matricule || null, email: email || null, fullName, role, accountStatus: "actif" }), now, userId),
             ]);
           } catch (error) {
             const message = error instanceof Error ? error.message : "";
@@ -716,9 +716,9 @@ export default {
           ).bind(username, username.toLowerCase(), matricule || null, matricule ? matricule.toLowerCase() : null,
             email || null, email || null, fullName, role, accountStatus, passwordHash, JSON.stringify(profile), now, userId),
           env.DB.prepare(
-            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) VALUES (?, ?, ?, 'user', ?, ?, ?, ?)"
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) SELECT ?, ?, ?, 'user', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
           ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, password ? "user.update_and_password_reset" : "user.update",
-            userId, JSON.stringify(before), JSON.stringify(after), now),
+            userId, JSON.stringify(before), JSON.stringify(after), now, userId, now),
         ];
         if (password || accountStatus !== "actif") {
           statements.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, userId));
@@ -948,7 +948,7 @@ export default {
             ...configurable.map((permission) => env.DB.prepare(
               "INSERT INTO supervisor_permissions (permission, enabled, updated_at, updated_by) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
             ).bind(permission, enabled.includes(permission) ? 1 : 0, now, actor.id)),
-            env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))")
               .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.supervisor_permissions.update", "permission_set", "supervisor", JSON.stringify(before), JSON.stringify(enabled), now),
           ];
           await env.DB.batch(statements);
@@ -978,7 +978,7 @@ export default {
           await env.DB.batch([
             env.DB.prepare("INSERT INTO planning_access (user_id, enabled, updated_at, updated_by) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at, updated_by = excluded.updated_by WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))")
               .bind(userId, body.enabled ? 1 : 0, now, actor.id),
-            env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM planning_access WHERE user_id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))")
               .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.planning.update", "user", userId, JSON.stringify({ enabled: old?.enabled === 1 }), JSON.stringify({ enabled: body.enabled }), now),
           ]);
           return json({ ok: true, userId, enabled: body.enabled });
