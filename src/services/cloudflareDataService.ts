@@ -1,10 +1,10 @@
 /**
  * Same-origin Cloudflare business-data transport.
  *
- * Bootstrap and the first optimistic-concurrency mutation API are available,
- * but this transport is intentionally not wired into App.tsx yet. The React
- * app stays on its local data path until all collection policies and workflows
- * have server-side mutation support and multi-device validation is complete.
+ * Bootstrap, generic record mutations and typed employee/management workflow
+ * actions are available. This transport is intentionally not wired into App.tsx
+ * yet: the React app stays on its local data path until every collection policy,
+ * remaining workflow and multi-device validation is complete.
  */
 
 import type { CloudflareAuthUser } from "./cloudflareAuthService";
