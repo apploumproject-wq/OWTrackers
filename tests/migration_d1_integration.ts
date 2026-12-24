@@ -437,9 +437,33 @@ async function main() {
   assert.equal(preservedState.response.status, 200);
   assert.equal(preservedState.data.status, "completed");
 
+  const projectForAssignments = await api("/api/data/mutations", "POST", {
+    operationId: "operation-create-assignment-project-001",
+    operations: [{
+      operation: "create",
+      collection: "projects",
+      recordId: "project-assignment-1",
+      payload: {
+        id: "project-assignment-1", name: "Assignment Project", code: "ASSIGN-001",
+        description: "", active: true, assignedTeamIds: ["team-1"],
+        addedEmployeeIds: [], excludedEmployeeIds: [],
+        currentFormVersionId: "form-assignment-1", currentFormVersionNumber: 1,
+        formVersions: [{
+          id: "form-assignment-1", projectId: "project-assignment-1", versionNumber: 1,
+          fields: [], publishedAt: "2026-12-24T12:00:00.000Z",
+          publishedById: adminId, publishedByName: "Admin",
+        }],
+        createdAt: "2026-12-24T12:00:00.000Z", createdByName: "Admin",
+        updatedAt: "2026-12-24T12:00:00.000Z", companies: [], tasks: [],
+      },
+    }],
+  }, cookie);
+  assert.equal(projectForAssignments.response.status, 200, JSON.stringify(projectForAssignments.data));
+
   const createEmployeeBody = {
     operationId: "operation-create-schedule-employee-001",
     matricule: "SCHEDULE-EMP-001",
+    assignedProjectIds: ["project-assignment-1"],
     fullName: "Schedule Employee",
     role: "employee",
     password: "Schedule-Employee-Password-2026!",
@@ -472,6 +496,8 @@ async function main() {
   assert.equal(createdSchedule.teamId, "");
   assert.equal(createdSchedule.employeeName, "Schedule Employee");
   assert.equal(createdSchedule.isCustom, true);
+  const projectAfterCreate = scheduleBootstrap.data.data.projects.find((item: any) => item.id === "project-assignment-1");
+  assert.ok(projectAfterCreate.addedEmployeeIds.includes(createdEmployeeId));
 
   const updateEmployeeBody = {
     operationId: "operation-update-schedule-employee-001",
@@ -480,6 +506,7 @@ async function main() {
     fullName: "Schedule Employee",
     role: "employee",
     accountStatus: "actif",
+    assignedProjectIds: [],
     profile: { plannedStart: "09:00" },
   };
   const updatedEmployee = await api("/api/users/update", "POST", updateEmployeeBody, cookie);
@@ -496,6 +523,8 @@ async function main() {
   const updatedScheduleBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
   const updatedSchedule = updatedScheduleBootstrap.data.data.schedules.find((item: any) => item.userId === createdEmployeeId);
   assert.equal(updatedSchedule.plannedStart, "09:00");
+  const projectAfterUpdate = updatedScheduleBootstrap.data.data.projects.find((item: any) => item.id === "project-assignment-1");
+  assert.equal(projectAfterUpdate.addedEmployeeIds.includes(createdEmployeeId), false);
 
   const promotedEmployee = await api("/api/users/update", "POST", {
     operationId: "operation-promote-schedule-employee-001",
@@ -545,6 +574,7 @@ async function main() {
   const managerCreatedEmployee = await api("/api/users", "POST", {
     operationId: "operation-manager-create-employee-001",
     matricule: "MANAGER-EMP-001",
+    assignedProjectIds: ["project-assignment-1"],
     fullName: "Manager Created Employee",
     role: "employee",
     password: "Manager-Created-Employee-2026!",
@@ -555,6 +585,7 @@ async function main() {
   const managerUpdateEmployeeBody = {
     operationId: "operation-manager-update-employee-001",
     userId: managerEmployeeId,
+    assignedProjectIds: [],
     profile: { plannedStart: "09:30" },
   };
   const managerUpdatedEmployee = await api("/api/users/update", "POST", managerUpdateEmployeeBody, managerCookie);
@@ -562,6 +593,9 @@ async function main() {
   const managerUpdateReplay = await api("/api/users/update", "POST", managerUpdateEmployeeBody, managerCookie);
   assert.equal(managerUpdateReplay.response.status, 200, JSON.stringify(managerUpdateReplay.data));
   assert.equal(managerUpdateReplay.data.replayed, true);
+  const afterManagerProjectSync = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  const assignmentProject = afterManagerProjectSync.data.data.projects.find((item: any) => item.id === "project-assignment-1");
+  assert.equal(assignmentProject.addedEmployeeIds.includes(managerEmployeeId), false);
 
   const managerCannotUpdateManager = await api("/api/users/update", "POST", {
     operationId: "operation-manager-update-manager-001",
