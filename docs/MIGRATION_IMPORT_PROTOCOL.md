@@ -1,0 +1,52 @@
+# Protocole d'import OWTrackers — conception et garde-fous
+
+Ce document décrit la cible de l'import Cloudflare. **Les routes d'import ne sont pas encore activées** : seule la prévisualisation en lecture seule existe. Le schéma 0004_migration_import_resume.sql prépare les métadonnées nécessaires, sans créer de données métier.
+
+## Principes obligatoires
+
+1. Le fichier JSON original reste sur le poste de l'administrateur. Le serveur ne conserve jamais la sauvegarde complète ni un fichier contenant les hashes.
+2. Un import ne peut commencer qu'après une prévisualisation serveur valide, une réconciliation de tous les comptes, la validation de toutes les relations et la confirmation explicite du mapping de l'administrateur principal.
+3. Les comptes Cloudflare déjà existants conservent leur ID et leur mot de passe. Seuls les nouveaux comptes avec un hash reconnu peuvent être créés automatiquement. Les comptes sans hash reconnu restent bloqués jusqu'à une procédure de réinitialisation.
+4. Les données métier sont converties via une liste blanche fixe de collections. Aucun nom de table ou de collection fourni librement par le navigateur ne devient une requête SQL.
+5. Aucun UPDATE ou REPLACE aveugle sur les données métier. Une collision avec un enregistrement déjà présent bloque le lot concerné ; elle ne l'écrase pas.
+6. L'import se fait par petits lots indépendants. Chaque lot et son reçu d'idempotence sont écrits dans la même transaction D1. Une reprise renvoie le même lot : si son reçu et son empreinte correspondent, le serveur répond « déjà importé » sans réécrire.
+7. Le navigateur conserve la sauvegarde source. Après interruption, l'administrateur sélectionne de nouveau le même fichier ; le serveur retourne les lots déjà confirmés et seuls les lots manquants sont renvoyés.
+8. Le lot ne passe à completed qu'après confirmation de tous les lots du manifeste et vérification des comptes et enregistrements attendus.
+9. L'import n'efface jamais le localStorage. Le basculement du frontend ne sera envisagé qu'après vérification de la cohérence du bootstrap Cloudflare et des données sur plusieurs sessions/appareils.
+
+## Cycle cible
+
+- **Prévisualiser** : envoyer la sauvegarde à /api/migration/preview. Le serveur valide l'enveloppe, les identifiants, les comptes, les relations et les collisions.
+- **Confirmer** : l'écran présente le compte administrateur source et le compte administrateur Cloudflare cible. L'administrateur confirme explicitement cette paire.
+- **Préparer** : le serveur revalide la sauvegarde et le digest, calcule le mapping source→destination, construit un manifeste déterministe des lots et crée un migration_batches avec état running. Le même digest retrouve le même lot au lieu d'en créer un second.
+- **Importer les comptes** : créer uniquement les comptes source classés create_new, avant les données qui les référencent. Les comptes existants et l'administrateur principal ne sont jamais réécrits.
+- **Importer les données** : envoyer les lots dans un ordre fixe. Chaque lot vérifie son empreinte, son index, son nombre d'enregistrements et ses IDs attendus avant d'écrire.
+- **Reprendre** : consulter l'état du lot et renvoyer uniquement les lots sans reçu. Un digest différent pour un lot déjà reçu est une erreur bloquante.
+- **Finaliser** : vérifier que chaque lot attendu possède un reçu, que les comptes existent et que les comptes d'enregistrements sont exacts ; ensuite seulement marquer le lot completed.
+
+## Tables préparées
+
+- migration_batches.source_digest empêche de créer accidentellement plusieurs imports pour le même fichier.
+- migration_import_state conserve le manifeste attendu, le mapping des identifiants et la paire d'administrateur confirmée.
+- migration_import_chunks conserve un reçu durable par lot : clé, empreinte, nombre de lignes et date d'import.
+
+Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'authentification administrateur, l'origine, les limites de taille, les digests, le manifeste et les collisions à chaque étape.
+
+## Collections et cas spéciaux
+
+- owtrackers_accounts_v2 alimente la table users ; elle n'est pas copiée dans app_records.
+- owtrackers_supervisor_perms_v1 et owtrackers_planning_access_users_v1 alimentent respectivement supervisor_permissions et planning_access.
+- Les autres collections autorisées alimentent app_records avec un propriétaire serveur déterminé à partir des champs connus (userId, employeeId, etc.).
+- Les états de présence et activités sont indexés par utilisateur ; leurs suffixes de clé et champs propriétaires doivent correspondre après remappage.
+- Les objets globaux (admin_config, company_task_map, planning_day_counts) nécessitent une conversion explicite et réversible vers les collections du bootstrap. Ils ne doivent pas être sérialisés arbitrairement comme des lignes métier ordinaires.
+
+## Ce qui reste à faire avant l'import réel
+
+- Implémenter le plan de conversion typé et déterministe des clés localStorage vers les collections D1.
+- Implémenter les routes administrateur de préparation, état, réception des lots et finalisation.
+- Ajouter les tests D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte et une finalisation incomplète.
+- Vérifier le schéma et le bootstrap sur une base D1 de test.
+- Construire l'interface d'import avec confirmation explicite, progression et reprise.
+- Ne connecter l'authentification React ni les écritures métier qu'après ces validations.
+
+Aucun import réel, déploiement Cloudflare ou changement de données n'est effectué par cette préparation.
