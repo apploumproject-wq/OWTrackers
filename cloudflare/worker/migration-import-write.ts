@@ -40,6 +40,31 @@ function validOptionalIdentifier(value: unknown, normalized: unknown): boolean {
     normalized === value.trim().toLowerCase();
 }
 
+function validateAppRecord(collection: string, record: MigrationImportChunk["records"][number]): void {
+  const payload = record.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+      typeof record.recordId !== "string" || !record.recordId.trim() ||
+      (record.ownerUserId !== null && (typeof record.ownerUserId !== "string" || !record.ownerUserId.trim()))) {
+    throw new Error("INVALID_APP_RECORD");
+  }
+
+  if (collection === "shift_states") {
+    if (record.recordId !== record.ownerUserId || payload.userId !== record.ownerUserId) {
+      throw new Error("INVALID_APP_RECORD_OWNER");
+    }
+    return;
+  }
+
+  if (payload.id !== record.recordId) throw new Error("INVALID_APP_RECORD_ID");
+
+  let expectedOwner: unknown = null;
+  if (["schedules", "outing_requests", "activities"].includes(collection)) expectedOwner = payload.userId;
+  else if (["quality_records", "correction_requests", "leaves"].includes(collection)) expectedOwner = payload.employeeId;
+  else if (collection === "objectives" && payload.scopeType === "employee") expectedOwner = payload.scopeId;
+
+  if ((expectedOwner ?? null) !== record.ownerUserId) throw new Error("INVALID_APP_RECORD_OWNER");
+}
+
 /**
  * Builds INSERT-only statements for one import chunk. The caller must submit
  * the returned statements together with D1Database.batch(): the receipt is
@@ -88,6 +113,7 @@ export function buildImportChunkStatements(
     }
   } else if (chunk.target === "app_records" && APP_COLLECTIONS.has(chunk.collection)) {
     for (const record of chunk.records) {
+      validateAppRecord(chunk.collection, record);
       statements.push(db.prepare(
         "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)"
       ).bind(
