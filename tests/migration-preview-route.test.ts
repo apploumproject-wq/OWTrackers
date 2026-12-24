@@ -96,5 +96,5 @@ test("server migration preview reports account matches without writing or replac
   assert.equal(body.remappingPlan.remappedUserCount, 2);
   assert.equal(body.remappingPlan.primaryAdminMappingRequiresConfirmation, true);
   assert.equal(body.relationshipReport.valid, true, JSON.stringify(body.relationshipReport.issues));
-  assert.equal(body.relationshipReport.checkedReferenceCount, 3);
+  assert.equal(body.relationshipReport.checkedReferenceCount, 4);
 });
