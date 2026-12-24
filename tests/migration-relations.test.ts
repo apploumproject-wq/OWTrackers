@@ -13,7 +13,7 @@ const validEntries = () => ({
   owtrackers_form_templates_v1: [{ id: "template-1" }],
   owtrackers_qc_criteria_v1: [{ id: "criterion-1" }],
   owtrackers_schedules_v2: [{ id: "schedule-1", userId: "employee", teamId: "team-1" }],
-  owtrackers_outing_requests_v2: [{ id: "outing-1", userId: "employee", teamId: "team-1", reviewedBy: "admin" }],
+  owtrackers_outing_requests_v2: [{ id: "outing-1", userId: "employee", teamId: "team-1", reviewedBy: "Administrateur principal" }],
   owtrackers_ref_times_v1: [{ id: "ref-1", companyId: "company-1", taskId: "task-1" }],
   owtrackers_objectives_v2: [
     { id: "objective-employee", scopeType: "employee", scopeId: "employee", companyId: "all", taskId: "all" },
@@ -126,4 +126,13 @@ test("requires quality criteria results and leave history arrays", () => {
   assert.equal(report.valid, false);
   assert.ok(report.issues.some((issue) => issue.code === "MISSING_RELATION_LIST" && issue.path.endsWith(".criteriaResults")));
   assert.ok(report.issues.some((issue) => issue.code === "INVALID_RELATION_LIST" && issue.path.endsWith(".history")));
+});
+
+
+test("preserves reviewer display names instead of treating them as user IDs", () => {
+  const entries = validEntries();
+  (entries.owtrackers_outing_requests_v2[0] as any).reviewedBy = "Sophie Martin";
+  (entries.owtrackers_correction_requests_v2[0] as any).reviewedBy = "Jean Dupont";
+  const report = validateMigrationRelations(entries);
+  assert.equal(report.valid, true, JSON.stringify(report.issues));
 });
