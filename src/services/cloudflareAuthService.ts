@@ -3,8 +3,9 @@
  *
  * Session tokens remain in the Worker-managed HttpOnly cookie. This module
  * never reads, writes, or mirrors authentication credentials in web storage.
- * It is intentionally not wired into App.tsx until business-data persistence
- * and server-side authorization are ready for the full cutover.
+ * It is used only by the separate admin migration panel for now. It is not
+ * the application-wide login until business-data persistence and server-side
+ * authorization are ready for the full cutover.
  */
 
 export type CloudflareAuthUser = {
