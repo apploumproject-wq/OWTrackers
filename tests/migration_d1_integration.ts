@@ -139,7 +139,7 @@ async function main() {
   assert.equal(plan.valid, true, JSON.stringify(plan.issues));
   const manifest = await buildMigrationImportManifest(plan, preview.digest);
   assert.equal(manifest.totalRecordCount, 4);
-  assert.equal(manifest.chunks.length, 2);
+  assert.equal(manifest.chunks.length, 4);
   assert.equal(manifest.chunks[0].target, "users");
 
   for (let index = 0; index < plan.chunks.length; index += 1) {
