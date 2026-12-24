@@ -99,3 +99,130 @@ test("migration preview client rejects a response that does not prove it was rea
     globalThis.fetch = originalFetch;
   }
 });
+
+const importBackup: LocalMigrationBackupV1 = {
+  ...backup,
+  entries: {
+    owtrackers_accounts_v2: [
+      { id: "local-admin", username: "oldadmin", email: "old@example.test", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
+      { id: "local-agent", username: "agent.one", email: "agent@example.test", fullName: "Agent One", role: "employee", isPrimaryAdmin: false, passwordHash: "c".repeat(32) + "$" + "d".repeat(64) },
+    ],
+    owtrackers_companies_v1: [{ id: "company-1", name: "Company" }],
+  },
+  summary: { keyCount: 2, recordCount: 3, jsonBytes: 500 },
+};
+
+const importPreview = {
+  ...validResponse,
+  accountCount: 2,
+  primaryAdminCount: 1,
+  accountReconciliation: {
+    safeToPrepare: false,
+    requiresPrimaryAdminConfirmation: true,
+    sourceAccountCount: 2,
+    destinationAccountCount: 2,
+    primaryAdminTargetId: "cloud-admin",
+    items: [
+      { sourceUserId: "local-admin", targetUserId: "cloud-admin", status: "primary_admin_confirmation_required" as const, reason: "confirm", passwordStrategy: "preserve_destination" as const },
+      { sourceUserId: "local-agent", targetUserId: "cloud-agent", status: "match_existing" as const, reason: "matched", passwordStrategy: "preserve_destination" as const },
+    ],
+    errors: [],
+    warnings: [],
+  },
+};
+
+test("migration import client prepares, resumes state, uploads chunks sequentially and finalizes", async () => {
+  const calls: Array<{ url: string; method: string; body?: any }> = [];
+  const progress: number[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ url, method, body });
+    if (url === "/api/migration/prepare") {
+      return new Response(JSON.stringify({
+        batchId: "batch-1", status: "running", resumed: false, totalRecordCount: 1, chunkCount: 1,
+      }), { status: 201, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/migration/state?batchId=batch-1") {
+      return new Response(JSON.stringify({
+        batchId: "batch-1", status: "running", sourceDigest: "a".repeat(64), summary: {},
+        totalRecordCount: 1, importedRecordCount: 0, chunkCount: 1, importedChunkCount: 0,
+        chunks: [{
+          chunkKey: "app_records:companies:0", target: "app_records", collection: "companies",
+          chunkIndex: 0, recordCount: 1, status: "pending",
+        }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/migration/chunk") {
+      return new Response(JSON.stringify({ batchId: "batch-1", chunkKey: "app_records:companies:0", status: "imported" }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    if (url === "/api/migration/finalize") {
+      return new Response(JSON.stringify({ status: "completed", alreadyCompleted: false }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    throw new Error("Unexpected request: " + url);
+  }) as typeof fetch;
+  try {
+    const result = await cloudflareMigrationService.importBackup(
+      importBackup,
+      importPreview,
+      (item) => progress.push(item.importedChunkCount),
+    );
+    assert.deepEqual(result, { batchId: "batch-1", alreadyCompleted: false });
+    assert.deepEqual(calls.map((item) => item.url), [
+      "/api/migration/prepare",
+      "/api/migration/state?batchId=batch-1",
+      "/api/migration/chunk",
+      "/api/migration/finalize",
+    ]);
+    assert.deepEqual(progress, [0, 1]);
+    assert.deepEqual(calls[0].body.userMapping, {
+      "local-admin": "cloud-admin",
+      "local-agent": "cloud-agent",
+    });
+    assert.equal(calls[2].body.chunk.chunkKey, "app_records:companies:0");
+    assert.equal(calls[2].body.contentDigest.length, 64);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("migration import client resumes already acknowledged chunks without uploading them again", async () => {
+  const urls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    if (url === "/api/migration/prepare") {
+      return new Response(JSON.stringify({ batchId: "batch-1", status: "failed", resumed: true }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    if (url === "/api/migration/state?batchId=batch-1") {
+      return new Response(JSON.stringify({
+        batchId: "batch-1", status: "failed", sourceDigest: "a".repeat(64), summary: {},
+        totalRecordCount: 1, importedRecordCount: 1, chunkCount: 1, importedChunkCount: 1,
+        chunks: [{
+          chunkKey: "app_records:companies:0", target: "app_records", collection: "companies",
+          chunkIndex: 0, recordCount: 1, status: "imported",
+        }],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/migration/finalize") {
+      return new Response(JSON.stringify({ status: "completed", alreadyCompleted: false }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    throw new Error("Unexpected request: " + url);
+  }) as typeof fetch;
+  try {
+    const result = await cloudflareMigrationService.importBackup(importBackup, importPreview);
+    assert.deepEqual(result, { batchId: "batch-1", alreadyCompleted: false });
+    assert.equal(urls.includes("/api/migration/chunk"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
