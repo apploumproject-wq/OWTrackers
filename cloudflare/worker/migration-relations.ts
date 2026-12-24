@@ -31,6 +31,7 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
   const tasks = rows(entries, "owtrackers_tasks_v1");
   const projects = rows(entries, "owtrackers_projects_v1");
   const templates = rows(entries, "owtrackers_form_templates_v1");
+  const qualityCriteria = rows(entries, "owtrackers_qc_criteria_v1");
   const outings = rows(entries, "owtrackers_outing_requests_v2");
   const accountIds = ids(accounts);
   const teamIds = ids(teams);
@@ -38,6 +39,7 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
   const taskIds = ids(tasks);
   const projectIds = ids(projects);
   const templateIds = ids(templates);
+  const qualityCriterionIds = ids(qualityCriteria);
   const outingIds = ids(outings);
   const activityIds = new Set<string>();
   const formVersionIds = new Set<string>();
@@ -108,6 +110,10 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
     check(row.activityId, activityIds, `owtrackers_qc_records_v2[${i}].activityId`);
     check(row.projectId, projectIds, `owtrackers_qc_records_v2[${i}].projectId`, true);
     check(row.formVersionId, formVersionIds, `owtrackers_qc_records_v2[${i}].formVersionId`, true);
+    if (Array.isArray(row.criteriaResults)) row.criteriaResults.forEach((result, j) => {
+      if (isObj(result)) check(result.criterionId, qualityCriterionIds, `owtrackers_qc_records_v2[${i}].criteriaResults[${j}].criterionId`);
+      else issues.push({ code: "INVALID_RELATION_RECORD", path: `owtrackers_qc_records_v2[${i}].criteriaResults[${j}]` });
+    });
   });
   rows(entries, "owtrackers_correction_requests_v2").forEach((row, i) => {
     check(row.employeeId, accountIds, `owtrackers_correction_requests_v2[${i}].employeeId`);
@@ -128,8 +134,10 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
     checkList(row.assignedTeamIds, teamIds, `owtrackers_projects_v1[${i}].assignedTeamIds`);
     checkList(row.addedEmployeeIds, accountIds, `owtrackers_projects_v1[${i}].addedEmployeeIds`);
     checkList(row.excludedEmployeeIds, accountIds, `owtrackers_projects_v1[${i}].excludedEmployeeIds`);
-    check(row.currentFormVersionId, new Set(Array.isArray(row.formVersions) ? row.formVersions.filter(isObj).map((v) => v.id).filter((v): v is string => typeof v === "string") : []), `owtrackers_projects_v1[${i}].currentFormVersionId`, true);
-    if (Array.isArray(row.formVersions)) row.formVersions.forEach((version, j) => {
+    check(row.currentFormVersionId, new Set(Array.isArray(row.formVersions) ? row.formVersions.filter(isObj).map((v) => v.id).filter((v): v is string => typeof v === "string") : []), `owtrackers_projects_v1[${i}].currentFormVersionId`);
+    if (!Array.isArray(row.formVersions)) {
+      issues.push({ code: "INVALID_FORM_VERSIONS", path: `owtrackers_projects_v1[${i}].formVersions` });
+    } else row.formVersions.forEach((version, j) => {
       if (!isObj(version)) {
         issues.push({ code: "INVALID_RELATION_RECORD", path: `owtrackers_projects_v1[${i}].formVersions[${j}]` });
         return;
@@ -154,8 +162,13 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
   for (const [key, value] of Object.entries(entries)) {
     if (!key.startsWith("owtrackers_shift_v2_") || !isObj(value) || !isObj(value.activeTimer)) continue;
     check(value.activeTimer.authorizationRequestId, outingIds, `${key}.activeTimer.authorizationRequestId`, true);
+    check(value.activeTimer.projectId, projectIds, `${key}.activeTimer.projectId`, true);
+    check(value.activeTimer.taskId, taskIds, `${key}.activeTimer.taskId`, true);
+    check(value.activeTimer.companyId, companyIds, `${key}.activeTimer.companyId`, true);
     check(value.activeTimer.formVersionId, formVersionIds, `${key}.activeTimer.formVersionId`, true);
   }
+  const planningAccess = entries.owtrackers_planning_access_users_v1;
+  if (planningAccess !== undefined) checkList(planningAccess, accountIds, "owtrackers_planning_access_users_v1");
   const taskMap = entries.owtrackers_company_task_map_v1;
   if (isObj(taskMap)) {
     for (const [companyId, taskList] of Object.entries(taskMap)) {
