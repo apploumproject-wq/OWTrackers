@@ -451,7 +451,7 @@ async function main() {
         formVersions: [{
           id: "form-assignment-1", projectId: "project-assignment-1", versionNumber: 1,
           fields: [{
-            id: "field-assignment-1", label: "Référence dossier", type: "text",
+            id: "field-assignment-1", label: "Référence dossier", type: "short_text",
             required: true, active: true, order: 1, options: [],
           }],
           publishedAt: "2026-12-24T12:00:00.000Z",
