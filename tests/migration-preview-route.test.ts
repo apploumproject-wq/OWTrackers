@@ -140,3 +140,35 @@ test("preview blocks import readiness when dry-run conversion finds an invalid p
   assert.ok(body.importPlan.issues.some((issue) => issue.code === "INVALID_PLANNING_DAY_COUNT"));
   assert.equal(body.readyForImport, false);
 });
+
+test("preview rejects schedule rows without userId instead of accepting a synthetic id", async () => {
+  const backup = {
+    format: "owtrackers-local-backup",
+    version: 1,
+    app: "OWTrackers",
+    createdAt: "2026-12-24T10:00:00.000Z",
+    sourceOrigin: "https://old-owtrackers.example",
+    entries: {
+      owtrackers_accounts_v2: [
+        { id: "local-admin", username: "oldadmin", email: "oldadmin@example.test", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
+        { id: "local-agent", username: "agent.one", email: "one@example.test", fullName: "Agent One", role: "employee", isPrimaryAdmin: false, passwordHash: "c".repeat(32) + "$" + "d".repeat(64) },
+      ],
+      owtrackers_schedules_v2: [{ id: "synthetic-id", teamId: "team-1" }],
+    },
+    summary: { keyCount: 2, recordCount: 3, jsonBytes: 1000 },
+  };
+  const request = new Request("https://owtrackers.example/api/migration/preview", {
+    method: "POST",
+    headers: {
+      origin: "https://owtrackers.example",
+      cookie: `__Host-owtrackers_session=${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(backup),
+  });
+  const response = await worker.fetch(request, testEnv());
+  assert.equal(response.status, 200);
+  const body = await response.json() as { valid: boolean; errors: string[] };
+  assert.equal(body.valid, false);
+  assert.ok(body.errors.some((error) => error.startsWith("MISSING_SCHEDULE_USER_ID:")));
+});
