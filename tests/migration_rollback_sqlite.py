@@ -79,6 +79,7 @@ def assertion_params(receipts_json, app_json, app_count, users_json="[]", users_
 
 
 def apply_rollback(db, receipts_json, app_json, app_count, users_json="[]", users_count=0):
+    db.commit()
     params = assertion_params(receipts_json, app_json, app_count, users_json, users_count)
     assert assertion_sql.count("?") == len(params), "rollback assertion bind count changed"
     db.execute("BEGIN")
