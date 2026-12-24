@@ -172,6 +172,7 @@ export function CloudflareMigrationPanel() {
     setError("");
     setNotice("");
     setBatchStatus("running");
+    let acquiredBatchId = "";
     try {
       const result = await cloudflareMigrationService.importBackup(
         backup,
@@ -182,6 +183,7 @@ export function CloudflareMigrationPanel() {
           setProgress(next);
         },
         (batch: CloudflareMigrationBatch) => {
+          acquiredBatchId = batch.batchId;
           setBatchId(batch.batchId);
           setBatchStatus(batch.status);
         },
@@ -193,7 +195,7 @@ export function CloudflareMigrationPanel() {
         : "Import terminé. Tous les lots ont été confirmés par le serveur.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "L'import a été interrompu. Vous pouvez le reprendre avec le même fichier.");
-      if (batchId) setBatchStatus("failed");
+      if (acquiredBatchId) setBatchStatus("failed");
     } finally {
       setBusy(false);
     }
