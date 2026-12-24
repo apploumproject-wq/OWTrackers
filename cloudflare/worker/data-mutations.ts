@@ -72,20 +72,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function validIsoTimestamp(value: unknown): value is string {
-  if (typeof value !== "string" ||
-      !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value)) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
-
-function requiredText(value: unknown, max = 256): value is string {
+function isText(value: unknown, max = 256): value is string {
   return typeof value === "string" && Boolean(value.trim()) && value.length <= max;
 }
 
 function validStringArray(value: unknown, maxItems = 500): value is string[] {
   return Array.isArray(value) && value.length <= maxItems &&
-    value.every((item) => requiredText(item, 256)) &&
+    value.every((item) => isText(item, 256)) &&
     new Set(value).size === value.length;
 }
 
@@ -95,8 +88,8 @@ function validFormFields(value: unknown): boolean {
   if (!Array.isArray(value) || value.length > 100) return false;
   const ids = new Set<string>();
   return value.every((item) => {
-    if (!isObject(item) || !requiredText(item.id, 128) || ids.has(item.id) ||
-        !requiredText(item.label, 200) || !FORM_FIELD_TYPES.has(String(item.type)) ||
+    if (!isObject(item) || !isText(item.id, 128) || ids.has(item.id) ||
+        !isText(item.label, 200) || !FORM_FIELD_TYPES.has(String(item.type)) ||
         typeof item.required !== "boolean" || typeof item.active !== "boolean" ||
         !Number.isSafeInteger(item.order) || (item.order as number) < 0 ||
         (item.options !== undefined && !validStringArray(item.options, 100))) return false;
@@ -109,8 +102,8 @@ function validProjectCatalog(value: unknown): boolean {
   if (!Array.isArray(value) || value.length > 500) return false;
   const ids = new Set<string>();
   return value.every((item) => {
-    if (!isObject(item) || !requiredText(item.id, 128) || ids.has(item.id) ||
-        !requiredText(item.name, 200)) return false;
+    if (!isObject(item) || !isText(item.id, 128) || ids.has(item.id) ||
+        !isText(item.name, 200)) return false;
     ids.add(item.id);
     return (item.createdAt === undefined || validIsoTimestamp(item.createdAt)) &&
       (item.updatedAt === undefined || validIsoTimestamp(item.updatedAt));
@@ -126,12 +119,12 @@ function validateCollectionPayload(
     switch (collection) {
       case "companies":
       case "tasks":
-        return requiredText(payload.name, 200) &&
+        return isText(payload.name, 200) &&
           typeof payload.archived === "boolean" && validIsoTimestamp(payload.createdAt);
       case "company_task_map":
         return validStringArray(payload.taskIds, 500);
       case "teams":
-        return requiredText(payload.name, 200) && typeof payload.site === "string" &&
+        return isText(payload.name, 200) && typeof payload.site === "string" &&
           typeof payload.supervisorId === "string" && typeof payload.supervisorName === "string" &&
           typeof payload.defaultCompanyId === "string" &&
           typeof payload.productivityRate === "number" && Number.isFinite(payload.productivityRate) &&
@@ -139,17 +132,17 @@ function validateCollectionPayload(
           typeof payload.qualityScore === "number" && Number.isFinite(payload.qualityScore) &&
           payload.qualityScore >= 0 && payload.qualityScore <= 100;
       case "reference_times":
-        return requiredText(payload.companyId, 128) && requiredText(payload.taskId, 128) &&
+        return isText(payload.companyId, 128) && isText(payload.taskId, 128) &&
           Number.isSafeInteger(payload.referenceMinutes) &&
           (payload.referenceMinutes as number) >= 1 && (payload.referenceMinutes as number) <= 1440;
       case "objectives":
         return ["employee", "team"].includes(String(payload.scopeType)) &&
-          requiredText(payload.scopeId, 128) && requiredText(payload.companyId, 128) &&
-          requiredText(payload.taskId, 128) && ["jour", "semaine", "mois"].includes(String(payload.period)) &&
+          isText(payload.scopeId, 128) && isText(payload.companyId, 128) &&
+          isText(payload.taskId, 128) && ["jour", "semaine", "mois"].includes(String(payload.period)) &&
           Number.isSafeInteger(payload.targetDossiers) &&
           (payload.targetDossiers as number) >= 0 && (payload.targetDossiers as number) <= 1000000;
       case "quality_criteria":
-        return requiredText(payload.label, 200) && typeof payload.active === "boolean";
+        return isText(payload.label, 200) && typeof payload.active === "boolean";
       case "admin_config":
         return recordId === "__global__" &&
           ["lunchBreakMinutes", "morningBreakMinutes", "afternoonBreakMinutes"].every((key) =>
@@ -157,30 +150,30 @@ function validateCollectionPayload(
           Number.isSafeInteger(payload.lateToleranceMinutes) &&
           (payload.lateToleranceMinutes as number) >= 0 && (payload.lateToleranceMinutes as number) <= 30;
       case "form_templates":
-        return requiredText(payload.name, 200) && typeof payload.description === "string" &&
+        return isText(payload.name, 200) && typeof payload.description === "string" &&
           typeof payload.isPredefined === "boolean" && validFormFields(payload.fields) &&
           validIsoTimestamp(payload.createdAt) && validIsoTimestamp(payload.updatedAt) &&
-          requiredText(payload.createdByName, 200);
+          isText(payload.createdByName, 200);
       case "projects": {
-        if (!requiredText(payload.name, 200) || !requiredText(payload.code, 80) ||
+        if (!isText(payload.name, 200) || !isText(payload.code, 80) ||
             typeof payload.description !== "string" || typeof payload.active !== "boolean" ||
             !validStringArray(payload.assignedTeamIds) || !validStringArray(payload.addedEmployeeIds) ||
             !validStringArray(payload.excludedEmployeeIds) ||
-            !requiredText(payload.currentFormVersionId, 128) ||
+            !isText(payload.currentFormVersionId, 128) ||
             !Number.isSafeInteger(payload.currentFormVersionNumber) ||
             (payload.currentFormVersionNumber as number) < 1 ||
             !Array.isArray(payload.formVersions) || payload.formVersions.length > 200 ||
             !validIsoTimestamp(payload.createdAt) || !validIsoTimestamp(payload.updatedAt) ||
-            !requiredText(payload.createdByName, 200) ||
+            !isText(payload.createdByName, 200) ||
             (payload.companies !== undefined && !validProjectCatalog(payload.companies)) ||
             (payload.tasks !== undefined && !validProjectCatalog(payload.tasks))) return false;
         const versionIds = new Set<string>();
         return payload.formVersions.every((version) => {
-          if (!isObject(version) || !requiredText(version.id, 128) || versionIds.has(version.id) ||
+          if (!isObject(version) || !isText(version.id, 128) || versionIds.has(version.id) ||
               version.projectId !== recordId || !Number.isSafeInteger(version.versionNumber) ||
               (version.versionNumber as number) < 1 || !validFormFields(version.fields) ||
               !validIsoTimestamp(version.publishedAt) ||
-              !requiredText(version.publishedById, 128) || !requiredText(version.publishedByName, 200)) return false;
+              !isText(version.publishedById, 128) || !isText(version.publishedByName, 200)) return false;
           versionIds.add(version.id);
           return true;
         });
