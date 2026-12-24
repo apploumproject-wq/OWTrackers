@@ -85,8 +85,8 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 
 - Phase A : documenter les mutations actuelles de storageService et leur propriétaire/permission.
 - Phase B : implémenter et tester les mutations serveur pour les référentiels globaux et l’administration.
-- Phase C : implémenter les écritures employé et les transitions de temps/activité. Routes de cycle timer maintenant validées : `/api/shift/transition`, `/start-treatment`, `/start-pause`, `/start-outing`, `/update-active` et `/complete` ; restent la création/décision des demandes de sortie, la revue qualité, les autres workflows employé et le branchement de l'interface.
-- Phase D : implémenter planning, congés, sorties, qualité, corrections et projets avec les périmètres superviseur/manager.
+- Phase C : les routes du cycle timer sont validées (`/api/shift/transition`, `/start-treatment`, `/start-pause`, `/start-outing`, `/update-active`, `/complete`) ainsi que les demandes de sortie, demandes de correction et revues qualité. Restent le branchement de l'interface, les autres flux employés et les scénarios métier périphériques.
+- Phase D : les routes de gestion des congés (`/api/leaves`, `/api/leaves/update`), sorties, qualité et corrections existent avec contrôles de droits, historique/audit et reçus idempotents. Restent planning, CRUD projets/tâches/équipes, vérification approfondie des périmètres superviseur/manager et branchement de l'interface.
 - Phase E : raccorder progressivement App.tsx au dépôt distant, d’abord en lecture seule puis en écriture contrôlée.
 - Phase F : tests multi-comptes/multi-appareils sur D1 de staging dans le compte Cloudflare distinct d’OWTrackers.
 - Phase G : bascule production seulement après validation et confirmation explicite. Ne pas réutiliser le compte Cloudflare de TLMail.
