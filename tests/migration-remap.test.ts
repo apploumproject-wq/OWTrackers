@@ -71,3 +71,13 @@ test("employee objectives remap scope IDs but team objectives retain their team 
   assert.equal(rows[0].scopeId, "cloud-agent");
   assert.equal(rows[1].scopeId, "team-1");
 });
+
+
+test("many-to-one user mappings are rejected to prevent identity merging", () => {
+  const result = remapMigrationUserIds({}, {
+    "local-agent": "cloud-agent",
+    "local-supervisor": "cloud-agent",
+  });
+  assert.equal(result.valid, false);
+  assert.ok(result.issues.some((issue) => issue.code === "DUPLICATE_TARGET_USER_MAPPING"));
+});
