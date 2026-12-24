@@ -56,7 +56,7 @@ Les actions d'écriture doivent valider côté serveur les champs autorisés, l'
 
 - `GET /api/data/bootstrap` : **implémenté en lecture seule**. Retourne le jeu de données filtré pour l'utilisateur connecté, ses permissions et une version de schéma. Collections autorisées fixes, filtrage côté Worker, limite de 5 000 enregistrements et de 8 Mio de réponse. Aucun export global implicite.
 - `GET /api/data/collections/<collection>` : endpoint interne optionnel, collection choisie dans une liste blanche et filtrage par rôle/périmètre ; à préférer seulement si le bootstrap devient trop volumineux.
-- `POST /api/data/mutations` : première API de mutations globales bornées (10 collections), admin/manager, create/update/delete, version attendue, transaction D1 et audit serveur. Les reçus `operationId` et les validateurs de champs par collection restent à implémenter ; les collections employé et les transitions métier ne sont pas couvertes.
+- `POST /api/data/mutations` : première API de mutations globales bornées (10 collections), admin/manager, create/update/delete, version attendue, transaction D1 et audit serveur. Les validateurs de forme par collection sont ajoutés ; les références croisées D1 et les reçus `operationId` restent à implémenter. Les collections employé et les transitions métier ne sont pas couvertes.
 - Les opérations de gestion des utilisateurs, permissions et planning continuent d'utiliser leurs routes spécialisées existantes.
 
 Ne pas exposer de route `PUT /api/records` acceptant librement le nom de collection, le propriétaire ou un tableau arbitraire de documents. Ne pas autoriser une synchronisation aveugle « dernier écrit gagnant » pour les activités, les changements de statut, les congés ou les décisions qualité.
