@@ -763,6 +763,29 @@ async function main() {
   const reviewedQualityReplay = await api("/api/quality-controls/review", "POST", reviewQualityBody, cookie);
   assert.equal(reviewedQualityReplay.response.status, 200, JSON.stringify(reviewedQualityReplay.data));
   assert.equal(reviewedQualityReplay.data.replayed, true);
+  const createCorrectionBody = {
+    operationId: "operation-imported-employee-create-correction-001",
+    activityId: completedTreatment.data.activity.id,
+    reason: "Le dossier nécessite une correction complémentaire.",
+  };
+  const createdCorrection = await api("/api/correction-requests", "POST", createCorrectionBody, importedEmployeeCookie);
+  assert.equal(createdCorrection.response.status, 200, JSON.stringify(createdCorrection.data));
+  assert.equal(createdCorrection.data.request.status, "en_attente");
+  const createdCorrectionReplay = await api("/api/correction-requests", "POST", createCorrectionBody, importedEmployeeCookie);
+  assert.equal(createdCorrectionReplay.response.status, 200, JSON.stringify(createdCorrectionReplay.data));
+  assert.equal(createdCorrectionReplay.data.replayed, true);
+  const correctionReviewBody = {
+    operationId: "operation-admin-review-correction-001",
+    requestId: createdCorrection.data.request.id,
+    decision: "approuvee",
+    note: "Correction autorisée.",
+  };
+  const reviewedCorrection = await api("/api/correction-requests/review", "POST", correctionReviewBody, cookie);
+  assert.equal(reviewedCorrection.response.status, 200, JSON.stringify(reviewedCorrection.data));
+  assert.equal(reviewedCorrection.data.request.status, "approuvee");
+  const reviewedCorrectionReplay = await api("/api/correction-requests/review", "POST", correctionReviewBody, cookie);
+  assert.equal(reviewedCorrectionReplay.response.status, 200, JSON.stringify(reviewedCorrectionReplay.data));
+  assert.equal(reviewedCorrectionReplay.data.replayed, true);
   const absentAfterTreatment = await api("/api/shift/transition", "POST", {
     operationId: "operation-imported-employee-absent-after-treatment-001",
     status: "absent",
