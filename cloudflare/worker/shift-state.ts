@@ -52,12 +52,18 @@ export function parseShiftStatePayload(payload: string, userId: string): ShiftSt
   const pauseSecondsBase = counter(value.pauseSecondsBase);
   const outingSecondsBase = counter(value.outingSecondsBase);
   const validCounter = (input: unknown) => Number.isSafeInteger(input) && Number(input) >= 0;
+  const validActiveTimer = activeTimer === null || (
+    Boolean(activeTimer) && typeof activeTimer === "object" && !Array.isArray(activeTimer) &&
+    typeof (activeTimer as Record<string, unknown>).id === "string" &&
+    ["traitement", "pause", "sortie"].includes(String((activeTimer as Record<string, unknown>).type)) &&
+    validNullableTime((activeTimer as Record<string, unknown>).startedAt)
+  );
   if (!statuses.includes(serviceStatus as ShiftServiceStatus) ||
       !validNullableTime(shiftStartTime) || !validNullableTime(shiftEndTime) ||
       !validNullableTime(presenceAnchorAt) ||
       !validCounter(presenceSecondsBase) || !validCounter(productiveSecondsBase) ||
       !validCounter(pauseSecondsBase) || !validCounter(outingSecondsBase) ||
-      (activeTimer !== null && (!activeTimer || typeof activeTimer !== "object" || Array.isArray(activeTimer)))) {
+      !validActiveTimer) {
     throw new Error("INVALID_SHIFT_STATE");
   }
   return {
@@ -127,6 +133,8 @@ export function applyActiveTimerPatch(
   if (active.type === "traitement") {
     const taskSnapshot = Array.isArray(active.projectTasksSnapshot) ? active.projectTasksSnapshot : [];
     const companySnapshot = Array.isArray(active.projectCompaniesSnapshot) ? active.projectCompaniesSnapshot : [];
+    if (patch.taskId !== undefined && typeof patch.taskId !== "string") throw new Error("INVALID_TIMER_TASK");
+    if (patch.companyId !== undefined && typeof patch.companyId !== "string") throw new Error("INVALID_TIMER_COMPANY");
     const taskId = patch.taskId === undefined ? active.taskId : patch.taskId;
     const companyId = patch.companyId === undefined ? active.companyId : patch.companyId;
     if (taskSnapshot.length > 0) {
