@@ -28,6 +28,52 @@ export function createEmptyShiftState(userId: string): ShiftStateForTransition {
   };
 }
 
+export function parseShiftStatePayload(payload: string, userId: string): ShiftStateForTransition {
+  let value: Record<string, unknown>;
+  try {
+    value = JSON.parse(payload) as Record<string, unknown>;
+  } catch {
+    throw new Error("INVALID_SHIFT_STATE");
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.userId !== userId) {
+    throw new Error("INVALID_SHIFT_STATE");
+  }
+  const statuses: ShiftServiceStatus[] = ["present", "in_treatment", "paused", "in_outing", "absent"];
+  const serviceStatus = value.serviceStatus ?? "absent";
+  const shiftStartTime = value.shiftStartTime === undefined ? null : value.shiftStartTime;
+  const shiftEndTime = value.shiftEndTime === undefined ? null : value.shiftEndTime;
+  const presenceAnchorAt = value.presenceAnchorAt === undefined ? null : value.presenceAnchorAt;
+  const activeTimer = value.activeTimer === undefined ? null : value.activeTimer;
+  const validNullableTime = (time: unknown) => time === null ||
+    (typeof time === "string" && Number.isFinite(Date.parse(time)) && new Date(Date.parse(time)).toISOString() === time);
+  const counter = (input: unknown) => input === undefined ? 0 : input;
+  const presenceSecondsBase = counter(value.presenceSecondsBase);
+  const productiveSecondsBase = counter(value.productiveSecondsBase);
+  const pauseSecondsBase = counter(value.pauseSecondsBase);
+  const outingSecondsBase = counter(value.outingSecondsBase);
+  const validCounter = (input: unknown) => Number.isSafeInteger(input) && Number(input) >= 0;
+  if (!statuses.includes(serviceStatus as ShiftServiceStatus) ||
+      !validNullableTime(shiftStartTime) || !validNullableTime(shiftEndTime) ||
+      !validNullableTime(presenceAnchorAt) ||
+      !validCounter(presenceSecondsBase) || !validCounter(productiveSecondsBase) ||
+      !validCounter(pauseSecondsBase) || !validCounter(outingSecondsBase) ||
+      (activeTimer !== null && (!activeTimer || typeof activeTimer !== "object" || Array.isArray(activeTimer)))) {
+    throw new Error("INVALID_SHIFT_STATE");
+  }
+  return {
+    userId,
+    serviceStatus: serviceStatus as ShiftServiceStatus,
+    shiftStartTime: shiftStartTime as string | null,
+    shiftEndTime: shiftEndTime as string | null,
+    presenceSecondsBase: presenceSecondsBase as number,
+    presenceAnchorAt: presenceAnchorAt as string | null,
+    productiveSecondsBase: productiveSecondsBase as number,
+    pauseSecondsBase: pauseSecondsBase as number,
+    outingSecondsBase: outingSecondsBase as number,
+    activeTimer: activeTimer as Record<string, unknown> | null,
+  };
+}
+
 export function computeLivePresenceSeconds(state: ShiftStateForTransition, nowMs: number): number {
   const running = state.serviceStatus === "present" ||
     state.serviceStatus === "in_treatment" || state.serviceStatus === "in_outing";
