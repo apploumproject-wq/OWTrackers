@@ -31,3 +31,18 @@ export async function digestDataMutationRequest(operations: readonly unknown[]):
   const canonical = canonicalMutationJson(operations);
   return toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(canonical))));
 }
+
+
+/** Keyed fingerprint for sensitive values: stable across retries, not a fast offline password hash. */
+export async function keyedMutationFingerprint(secret: string, value: string): Promise<string> {
+  if (secret.length < 32) throw new Error("INVALID_MUTATION_FINGERPRINT_SECRET");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(value));
+  return toHex(new Uint8Array(signature));
+}
