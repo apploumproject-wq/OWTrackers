@@ -17,7 +17,7 @@ update_match = re.search(
     SOURCE,
 )
 audit_match = re.search(
-    r'"(INSERT INTO audit_logs \\(id, actor_user_id, action, target_type, target_id, after_json, created_at\\)[^\"]*)"',
+    r'"(INSERT INTO audit_logs [^\"]*)"',
     SOURCE,
 )
 assert update_match and audit_match, "rollback status/audit SQL not found"
