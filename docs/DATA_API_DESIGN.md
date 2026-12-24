@@ -43,7 +43,7 @@ Les clés de thème, la session de navigateur et les préférences visuelles res
 Les vérifications React ne sont jamais considérées comme une barrière de sécurité. Chaque route Worker doit retrouver l'utilisateur depuis le cookie de session, vérifier que son compte est actif, charger les droits serveur et filtrer les données avant lecture ou écriture.
 
 - **admin** : accès global métier, gestion des comptes, configuration et audit.
-- **manager** : données du périmètre managérial réel ; ne jamais déduire un accès global du seul rôle.
+- **manager** : accès multi-équipes à l'échelle de l'entreprise, conformément au comportement actuel de l'application locale (projets, congés et données de gestion). Le modèle ne contient pas encore de relation manager-équipe ; ne pas inventer un périmètre plus étroit avant qu'une affectation explicite soit ajoutée au modèle et à l'interface.
 - **supervisor** : périmètre de ses équipes/utilisateurs et permissions configurables enregistrées en D1. Une configuration explicitement vide signifie aucun droit configurable, pas les valeurs par défaut.
 - **employee** : ses propres activités, état de présence, demandes et profil ; aucun accès aux données privées d'un autre employé.
 
