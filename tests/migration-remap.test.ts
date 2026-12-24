@@ -96,3 +96,14 @@ test("unassigned team supervisors remain blank while unknown non-empty IDs are r
   assert.equal(invalid.valid, false);
   assert.ok(invalid.issues.some((issue) => issue.code === "UNMAPPED_USER_REFERENCE"));
 });
+
+
+test("preserves reviewer display names when remapping user IDs", () => {
+  const result = remapMigrationUserIds({
+    owtrackers_outing_requests_v2: [{ userId: "local-agent", reviewedBy: "Sophie Martin" }],
+    owtrackers_correction_requests_v2: [{ employeeId: "local-agent", reviewedBy: "Jean Dupont" }],
+  }, ids);
+  assert.equal(result.valid, true, JSON.stringify(result.issues));
+  assert.equal((result.entries.owtrackers_outing_requests_v2 as any[])[0].reviewedBy, "Sophie Martin");
+  assert.equal((result.entries.owtrackers_correction_requests_v2 as any[])[0].reviewedBy, "Jean Dupont");
+});
