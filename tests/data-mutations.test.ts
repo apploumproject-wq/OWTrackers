@@ -71,7 +71,7 @@ test("updates require the exact expected version and preserve server ownership",
   assert.equal(captured[0].values[5], previous);
   assert.match(captured[1].sql, /changes\(\) = 0/);
   assert.equal(captured[2].values[2], "data.update");
-  assert.equal(captured[2].values[5], JSON.stringify({ id: "company-1", name: "Old" }));
+  assert.equal(captured[2].values[5], JSON.stringify(companyPayload("company-1", "Old")));
 });
 
 test("deletes require the expected version and audit the exact prior payload", () => {
