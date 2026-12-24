@@ -29,7 +29,7 @@ La mutation générique actuelle est volontairement limitée aux dix collections
 - `initializePrimaryAdmin` : crée le premier compte et l'audit local ; à remplacer par l'initialisation serveur dédiée.
 - `createManagedUser` : écrit `users` et un horaire initial dans `schedules` ; `POST /api/users` crée maintenant ces deux lignes dans une seule transaction D1 pour les rôles employee/supervisor. La route autorise maintenant admin à créer tous les rôles et manager à créer seulement employee/supervisor ; le GET de liste reste admin-only. La création de compte utilise maintenant un reçu idempotent commun avec les mutations globales ; les mises à jour et les affectations projet restent à traiter.
 - `importEmployeesFromExcel` : écrit plusieurs comptes, horaires et parfois projets/affectations ; l'import Excel serveur reste à construire, avec prévalidation et lots atomiques.
-- `updateManagedUser` : écrit le compte, peut modifier les horaires et les affectations projet ; la route Worker de mise à jour ne couvre pas encore cette transaction complète.
+- `updateManagedUser` : la route Worker `/api/users/update` met maintenant à jour le compte et l'horaire dans la même transaction, avec contrôle de version, reçu idempotent, et suppression de l'horaire si le rôle n'est plus employee/supervisor. Les affectations projet restent à intégrer.
 - `setEmployeeAccountStatus` : modifie le statut du compte et journalise la décision ; l'accès doit être révoqué/filtré immédiatement côté Worker.
 - `saveEmployeeSchedule` : écrit `schedules` et recopie des champs horaires dans `users` ; transaction multi-collection nécessaire.
 - `saveTeam` : écrit `teams`, avec références superviseur et société par défaut ; vérifier ces références côté Worker.
