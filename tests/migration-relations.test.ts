@@ -74,3 +74,22 @@ test("does not reject intentionally blank optional relations", () => {
   const report = validateMigrationRelations(entries);
   assert.equal(report.valid, true, JSON.stringify(report.issues));
 });
+
+
+test("accepts all-company/task objective sentinels but rejects all as an employee or team ID", () => {
+  const entries = validEntries();
+  (entries.owtrackers_objectives_v2[0] as any).companyId = "all";
+  (entries.owtrackers_objectives_v2[0] as any).taskId = "all";
+  (entries.owtrackers_objectives_v2[0] as any).scopeId = "all";
+  const report = validateMigrationRelations(entries);
+  assert.equal(report.valid, false);
+  assert.ok(report.issues.some((issue) => issue.path.includes("scopeId") && issue.code === "UNKNOWN_RELATION"));
+});
+
+test("requires the team relation on an outing request", () => {
+  const entries = validEntries();
+  (entries.owtrackers_outing_requests_v2[0] as any).teamId = "";
+  const report = validateMigrationRelations(entries);
+  assert.equal(report.valid, false);
+  assert.ok(report.issues.some((issue) => issue.path.includes("outing_requests_v2") && issue.path.endsWith(".teamId")));
+});
