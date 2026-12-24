@@ -18,9 +18,22 @@ const APP_COLLECTIONS = new Set([
   "admin_config", "company_task_map", "planning_day_counts",
 ]);
 
+// Keep this allowlist aligned with access-control.ts and migration-import-plan.ts.
+// The writer revalidates it independently; it must not trust a prepared chunk.
+const SUPERVISOR_PERMISSIONS = new Set([
+  "manage:employees", "manage:schedules", "manage:quality",
+  "view:objectives_stats", "approve:outings", "export:reports",
+]);
+
 function requiredString(value: unknown, code: string): string {
   if (typeof value !== "string" || !value.trim()) throw new Error(code);
   return value;
+}
+
+function validTimestamp(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value)) return false;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
 function validPasswordHash(value: unknown): value is string {
@@ -30,7 +43,7 @@ function validPasswordHash(value: unknown): value is string {
     return /^[a-f0-9]{32}$/i.test(parts[0]) && /^[a-f0-9]{64}$/i.test(parts[1]);
   }
   return parts.length === 4 && parts[0] === "pbkdf2" &&
-    /^\d+$/.test(parts[1]) && Number(parts[1]) >= 100000 && Number(parts[1]) <= 1000000 &&
+    /^\\d+$/.test(parts[1]) && Number(parts[1]) >= 100000 && Number(parts[1]) <= 1000000 &&
     /^[A-Za-z0-9+/]{22}==$/.test(parts[2]) && /^[A-Za-z0-9+/]{43}=$/.test(parts[3]);
 }
 
@@ -83,6 +96,11 @@ export function buildImportChunkStatements(
   requiredString(batchId, "INVALID_BATCH_ID");
   requiredString(actorId, "INVALID_ACTOR_ID");
   if (!/^[a-f0-9]{64}$/.test(contentDigest)) throw new Error("INVALID_CHUNK_DIGEST");
+  if (!Number.isSafeInteger(chunk.chunkIndex) || chunk.chunkIndex < 0 ||
+      chunk.chunkKey !== `${chunk.target}:${chunk.collection}:${chunk.chunkIndex}`) {
+    throw new Error("INVALID_CHUNK_IDENTITY");
+  }
+  if (!validTimestamp(importedAt)) throw new Error("INVALID_IMPORT_TIMESTAMP");
   if (!chunk.records.length || chunk.records.length > 100) throw new Error("INVALID_CHUNK_SIZE");
 
   const statements: ImportD1Statement[] = [];
@@ -92,7 +110,7 @@ export function buildImportChunkStatements(
       let profile: unknown = null;
       try { profile = JSON.parse(String(p.profile_json)); } catch { /* rejected below */ }
       if (p.id !== record.recordId || record.ownerUserId !== null || p.is_primary_admin !== 0 ||
-          typeof p.username !== "string" || p.username.trim().length < 2 || /\s/.test(p.username) ||
+          typeof p.username !== "string" || p.username.trim().length < 2 || /\\s/.test(p.username) ||
           p.username_normalized !== p.username.trim().toLowerCase() ||
           !validOptionalIdentifier(p.matricule, p.matricule_normalized) ||
           !validOptionalIdentifier(p.email, p.email_normalized) ||
@@ -124,8 +142,10 @@ export function buildImportChunkStatements(
   } else if (chunk.target === "supervisor_permissions" && chunk.collection === "supervisor_permissions") {
     for (const record of chunk.records) {
       const permission = requiredString(record.payload.permission, "INVALID_PERMISSION");
-      if (permission !== record.recordId || typeof record.payload.enabled !== "number" ||
-          ![0, 1].includes(record.payload.enabled)) throw new Error("INVALID_PERMISSION_RECORD");
+      if (!SUPERVISOR_PERMISSIONS.has(permission) || permission !== record.recordId ||
+          typeof record.payload.enabled !== "number" || ![0, 1].includes(record.payload.enabled)) {
+        throw new Error("INVALID_PERMISSION_RECORD");
+      }
       statements.push(db.prepare(
         "INSERT INTO supervisor_permissions (permission, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?)"
       ).bind(permission, record.payload.enabled, importedAt, actorId));
