@@ -77,3 +77,12 @@ test("rejects duplicate activity IDs across different per-user keys", () => {
   assert.equal(plan.valid, false);
   assert.ok(plan.issues.some((issue) => issue.code === "DUPLICATE_IMPORT_RECORD_ID"));
 });
+
+test("rejects malformed PBKDF2 salt and digest in a new account", () => {
+  const source = backup();
+  (source.owtrackers_accounts_v2[1] as any).passwordHash =
+    "pbkdf2$310000$not-a-valid-salt$not-a-valid-digest";
+  const plan = buildMigrationImportPlan(source, mapping, newUsers);
+  assert.equal(plan.valid, false);
+  assert.ok(plan.issues.some((issue) => issue.code === "NEW_ACCOUNT_NOT_IMPORTABLE"));
+});
