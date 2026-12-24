@@ -189,7 +189,8 @@ export const cloudflareMigrationService = {
     });
     if (!batch.batchId || !["running", "failed", "completed"].includes(batch.status) ||
         !batch.userMapping || typeof batch.userMapping !== "object" || Array.isArray(batch.userMapping) ||
-        !Array.isArray(batch.newUserTargetIds)) {
+        Object.entries(batch.userMapping).some(([key, value]) => !key.trim() || typeof value !== "string" || !value.trim()) ||
+        !Array.isArray(batch.newUserTargetIds) || batch.newUserTargetIds.some((id) => typeof id !== "string" || !id.trim())) {
       throw new CloudflareMigrationPreviewError("La réponse de préparation Cloudflare est invalide.", 502, "invalid_migration_prepare_response");
     }
     const plan = buildMigrationImportPlan(backup.entries, batch.userMapping, new Set(batch.newUserTargetIds));
