@@ -479,6 +479,33 @@ async function main() {
   const createdEmployee = await api("/api/users", "POST", createEmployeeBody, cookie);
   assert.equal(createdEmployee.response.status, 201, JSON.stringify(createdEmployee.data));
   const createdEmployeeId = createdEmployee.data.user.id as string;
+  const employeeLogin = await api("/api/auth/login", "POST", {
+    identifier: "SCHEDULE-EMP-001",
+    password: "Schedule-Employee-Password-2026!",
+  });
+  assert.equal(employeeLogin.response.status, 200, JSON.stringify(employeeLogin.data));
+  const employeeCookieHeader = employeeLogin.response.headers.get("set-cookie");
+  assert.ok(employeeCookieHeader, "employee login must issue a session cookie");
+  const employeeCookie = employeeCookieHeader.split(";")[0];
+  const shiftTransitionBody = {
+    operationId: "operation-employee-shift-present-001",
+    status: "present",
+  };
+  const shiftTransition = await api("/api/shift/transition", "POST", shiftTransitionBody, employeeCookie);
+  assert.equal(shiftTransition.response.status, 200, JSON.stringify(shiftTransition.data));
+  assert.equal(shiftTransition.data.shiftState.serviceStatus, "present");
+  assert.ok(shiftTransition.data.shiftState.shiftStartTime);
+  const shiftTransitionReplay = await api("/api/shift/transition", "POST", shiftTransitionBody, employeeCookie);
+  assert.equal(shiftTransitionReplay.response.status, 200, JSON.stringify(shiftTransitionReplay.data));
+  assert.equal(shiftTransitionReplay.data.replayed, true);
+  const shiftTransitionConflict = await api("/api/shift/transition", "POST", {
+    ...shiftTransitionBody,
+    status: "absent",
+  }, employeeCookie);
+  assert.equal(shiftTransitionConflict.response.status, 409);
+  const employeeAfterShift = await api("/api/users", "GET", undefined, cookie);
+  const shiftedEmployee = employeeAfterShift.data.users.find((user: any) => user.id === createdEmployeeId);
+  assert.equal(shiftedEmployee.status, "present");
   const replayedEmployee = await api("/api/users", "POST", createEmployeeBody, cookie);
   assert.equal(replayedEmployee.response.status, 200, JSON.stringify(replayedEmployee.data));
   assert.equal(replayedEmployee.data.replayed, true);
