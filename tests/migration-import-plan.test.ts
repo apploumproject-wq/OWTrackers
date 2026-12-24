@@ -18,7 +18,7 @@ function backup() {
     owtrackers_schedules_v2: [{ id: "schedule-1", userId: "local-agent", teamId: "team-1" }],
     "owtrackers_activities_v3_local-agent": [{ id: "activity-1", userId: "local-agent", type: "traitement" }],
     "owtrackers_shift_v2_local-agent": { userId: "local-agent", serviceStatus: "present", activeTimer: null },
-    owtrackers_admin_config_v1: { lunchBreakMinutes: 60, morningBreakMinutes: 15, afternoonBreakMinutes: 15, lateToleranceMinutes: 5 },
+    owtrackers_admin_config_v1: { id: "untrusted-source-id", lunchBreakMinutes: 60, morningBreakMinutes: 15, afternoonBreakMinutes: 15, lateToleranceMinutes: 5 },
     owtrackers_company_task_map_v1: { "company-1": ["task-1"] },
     owtrackers_planning_day_counts_v1: { "2026-12-24": 10 },
     owtrackers_supervisor_perms_v1: ["manage:quality"],
@@ -118,6 +118,7 @@ test("normalizes global settings into stable, reversible bootstrap records", () 
 
   const globalConfig = plan.chunks.find((chunk) => chunk.collection === "admin_config")?.records[0];
   assert.equal(globalConfig?.recordId, "__global__");
+  assert.equal(globalConfig?.payload.id, "__global__");
   assert.equal(globalConfig?.payload.lunchBreakMinutes, 60);
 
   const companyTasks = plan.chunks.find((chunk) => chunk.collection === "company_task_map")?.records[0];
