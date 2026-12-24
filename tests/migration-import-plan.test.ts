@@ -86,3 +86,28 @@ test("rejects malformed PBKDF2 salt and digest in a new account", () => {
   assert.equal(plan.valid, false);
   assert.ok(plan.issues.some((issue) => issue.code === "NEW_ACCOUNT_NOT_IMPORTABLE"));
 });
+
+test("preserves and imports manual planning rows with their human-readable fields", () => {
+  const source = backup() as any;
+  source.owtrackers_planning_manual_rows_v1 = [{
+    id: "manual-row-1",
+    weekStartYmd: "2026-12-21",
+    dateYmd: "2026-12-24",
+    slotIndex: 1,
+    matricule: "AG-001",
+    employeeName: "Agent One",
+    startTime: "08:00",
+    endTime: "12:00",
+    motif: "Remplacement",
+    remplacant: "Agent Two",
+    updatedAt: "2026-12-24T08:00:00.000Z",
+    updatedByName: "Manager",
+  }];
+  const plan = buildMigrationImportPlan(source, mapping, newUsers);
+  assert.equal(plan.valid, true, JSON.stringify(plan.issues));
+  const row = plan.chunks.find((chunk) => chunk.collection === "planning_manual_rows")?.records[0];
+  assert.equal(row?.recordId, "manual-row-1");
+  assert.equal(row?.ownerUserId, null);
+  assert.equal(row?.payload.employeeName, "Agent One");
+  assert.equal(row?.payload.updatedByName, "Manager");
+});
