@@ -51,11 +51,12 @@ Les droits planning sont vérifiés séparément dans `planning_access`. Les acc
 
 Les actions d'écriture doivent valider côté serveur les champs autorisés, l'identité du propriétaire, les transitions de statut et les références. Les champs `owner_user_id` et `updated_by` sont définis par le Worker, jamais acceptés comme autorité depuis le client.
 
-## Contrat API — première lecture seule implémentée
+## Contrat API — lecture et premières mutations globales
+
 
 - `GET /api/data/bootstrap` : **implémenté en lecture seule**. Retourne le jeu de données filtré pour l'utilisateur connecté, ses permissions et une version de schéma. Collections autorisées fixes, filtrage côté Worker, limite de 5 000 enregistrements et de 8 Mio de réponse. Aucun export global implicite.
 - `GET /api/data/collections/<collection>` : endpoint interne optionnel, collection choisie dans une liste blanche et filtrage par rôle/périmètre ; à préférer seulement si le bootstrap devient trop volumineux.
-- `POST /api/data/changes` : mutations explicites et bornées, avec identifiant d'opération idempotent, version attendue ou contrôle de conflit, validation par type d'opération et audit.
+- `POST /api/data/mutations` : première API de mutations globales bornées (10 collections), admin/manager, create/update/delete, version attendue, transaction D1 et audit serveur. Les reçus `operationId` et les validateurs de champs par collection restent à implémenter ; les collections employé et les transitions métier ne sont pas couvertes.
 - Les opérations de gestion des utilisateurs, permissions et planning continuent d'utiliser leurs routes spécialisées existantes.
 
 Ne pas exposer de route `PUT /api/records` acceptant librement le nom de collection, le propriétaire ou un tableau arbitraire de documents. Ne pas autoriser une synchronisation aveugle « dernier écrit gagnant » pour les activités, les changements de statut, les congés ou les décisions qualité.
@@ -77,6 +78,10 @@ Ne pas exposer de route `PUT /api/records` acceptant librement le nom de collect
 4. Implémenter les mutations par domaine, d'abord les référentiels, puis activités/présence, puis projets, qualité, congés et planning.
 5. Importer les sauvegardes par lots idempotents après rapprochement des comptes ; comparer volumes, IDs et relations.
 6. Connecter l'interface seulement après couverture API équivalente. Garder localStorage intact jusqu'à validation multi-PC et retour arrière testé.
+
+## Inventaire des méthodes locales
+
+Voir [docs/STORAGE_MUTATION_INVENTORY.md](./STORAGE_MUTATION_INVENTORY.md) pour la correspondance détaillée entre les méthodes de `storageService.ts`, les collections D1, les opérations composées et les lacunes avant cutover.
 
 ## Garde-fous
 
