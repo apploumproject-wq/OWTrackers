@@ -26,9 +26,9 @@ function fakeDb(existing: { id: string; status: string } | null = null) {
       const statement: AcquireStatement = {
         bind(...args: unknown[]) { values = args; statements.push({ sql, values }); return statement; },
         async first<T>() {
-          if (sql.includes("SELECT id, status FROM migration_batches WHERE source_digest")) {
+          if (sql.includes("JOIN migration_import_state s ON s.batch_id = b.id WHERE b.source_digest")) {
             const reusable = existing?.status === "rolled_back" ? null : existing;
-            return (reusable ?? (created ? { id: request.batchId, status: "running" } : null)) as T | null;
+            return (reusable ? { ...reusable, batch_id: reusable.id } : (created ? { id: request.batchId, status: "running", batch_id: request.batchId } : null)) as T | null;
           }
           if (sql.includes("LEFT JOIN migration_import_state")) {
             return (created ? { id: request.batchId, status: "running", batch_id: request.batchId } : null) as T | null;
