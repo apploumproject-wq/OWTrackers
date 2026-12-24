@@ -30,7 +30,7 @@ function validPasswordHash(value: unknown): value is string {
     return /^[a-f0-9]{32}$/i.test(parts[0]) && /^[a-f0-9]{64}$/i.test(parts[1]);
   }
   return parts.length === 4 && parts[0] === "pbkdf2" &&
-    /^\\d+$/.test(parts[1]) && Number(parts[1]) >= 100000 && Number(parts[1]) <= 1000000 &&
+    /^\d+$/.test(parts[1]) && Number(parts[1]) >= 100000 && Number(parts[1]) <= 1000000 &&
     /^[A-Za-z0-9+/]{22}==$/.test(parts[2]) && /^[A-Za-z0-9+/]{43}=$/.test(parts[3]);
 }
 
@@ -92,7 +92,7 @@ export function buildImportChunkStatements(
       let profile: unknown = null;
       try { profile = JSON.parse(String(p.profile_json)); } catch { /* rejected below */ }
       if (p.id !== record.recordId || record.ownerUserId !== null || p.is_primary_admin !== 0 ||
-          typeof p.username !== "string" || p.username.trim().length < 2 || /\\s/.test(p.username) ||
+          typeof p.username !== "string" || p.username.trim().length < 2 || /\s/.test(p.username) ||
           p.username_normalized !== p.username.trim().toLowerCase() ||
           !validOptionalIdentifier(p.matricule, p.matricule_normalized) ||
           !validOptionalIdentifier(p.email, p.email_normalized) ||
