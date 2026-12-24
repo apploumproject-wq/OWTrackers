@@ -47,7 +47,7 @@ npx wrangler secret put SETUP_SECRET
 
 ### Client React — couche de transport préparée
 
-`src/services/cloudflareAuthService.ts` fournit maintenant un client TypeScript same-origin pour les routes de statut, connexion, session courante, déconnexion et initialisation. Il utilise le cookie HttpOnly géré par le Worker (`credentials: 'same-origin')) et ne copie jamais le jeton de session dans `localStorage` ou `sessionStorage`.
+`src/services/cloudflareAuthService.ts` fournit un client TypeScript same-origin pour les routes de statut, connexion, session courante, déconnexion et initialisation. Il est utilisé uniquement par le panneau de migration administrateur, pas comme connexion principale de l’application. Il utilise le cookie HttpOnly géré par le Worker (`credentials: 'same-origin'`) et ne copie jamais le jeton de session dans `localStorage` ou `sessionStorage`.
 
 Le secret d'initialisation est transmis uniquement dans l'en-tête de la requête initiale ; il n'est ni conservé ni inclus dans les variables Vite. Le module reste volontairement non connecté aux écrans React : le stockage métier et les autorisations API ne sont pas encore migrés, donc activer maintenant cette connexion pourrait laisser l'application afficher des données locales comme si elles étaient centralisées.
 
@@ -65,17 +65,17 @@ La création du compte et son entrée d'audit sont écrites ensemble dans D1. Le
 
 **Limite actuelle :** les opérations de suppression définitive ne sont volontairement pas exposées ; la modification, désactivation/réactivation, archivage et réinitialisation du mot de passe sont disponibles côté API, mais ne sont pas encore reliés à l'interface React. La gestion locale React n'est pas encore reliée à cette API. Ne pas considérer cette étape comme une bascule de production.
 
-`src/services/cloudflareMigrationService.ts` fournit une méthode `previewBackup()` qui envoie le fichier uniquement lorsqu'elle est appelée explicitement. Elle utilise le cookie de session same-origin, n'enregistre pas le fichier dans le navigateur et rejette toute réponse qui ne confirme pas `previewOnly: true` et `writesPerformed: false`. Ce client n'est pas encore relié à l'écran de paramètres.
+`src/services/cloudflareMigrationService.ts` fournit le parcours client de prévisualisation, préparation, reprise, envoi séquentiel des lots, finalisation et rollback. Il reconstruit les lots à partir du mapping utilisateur conservé dans D1 : après une interruption, il ne dépend donc pas d’une nouvelle prévisualisation qui pourrait classer les comptes nouvellement importés comme déjà existants. Les confirmations de l’administrateur principal et du rollback sont obligatoires côté client.
 
 La route `/api/migration/preview` est réservée à un administrateur connecté. Elle valide la structure du fichier sans écrire dans D1 et retourne une empreinte SHA-256. Le plan de rapprochement compare les identifiants source aux comptes déjà présents dans D1 : correspondance par identifiant unique, détection des collisions et signalement des nouveaux comptes. Le compte administrateur principal Cloudflare n'est jamais remplacé automatiquement ; sa correspondance exige une confirmation explicite. Les comptes existants conservent leurs identifiants et mots de passe Cloudflare ; les nouveaux comptes pourront conserver leur ancien hash local pour mise à niveau PBKDF2 à la première connexion, ou exiger une réinitialisation si le hash est absent/invalide. La réponse indique `readyForImport`, qui reste faux tant que des conflits ou la confirmation de l'administrateur principal subsistent.
 
-Ce plan reste un aperçu uniquement : aucune ligne utilisateur ou métier n'est créée, modifiée ou supprimée. L'import réel nécessitera encore un écran de confirmation, un mapping d'identifiants stable pour toutes les relations, un traitement par lots idempotent et une procédure de reprise testée.
+Le Worker expose maintenant les routes administrateur `POST /api/migration/prepare`, `GET /api/migration/state`, `POST /api/migration/chunk`, `POST /api/migration/finalize` et `POST /api/migration/rollback`. La préparation acquiert le verrou et persiste le manifeste/mapping ; les lots sont INSERT-only avec reçus idempotents ; la finalisation vérifie tous les reçus ; le rollback vérifie l’état exact des lignes et les références survivantes avant toute suppression. Les routes sont couvertes par des tests unitaires et HTTP mockés, mais pas encore par une base D1 d’intégration.
 
 `cloudflare/worker/migration-remap.ts` ajoute une transformation pure et déterministe qui accepte une table source→destination. Elle remappe les identifiants de comptes et les références connues (superviseurs, équipes, horaires, demandes de sortie, qualité, corrections, congés et traces, objectifs individuels, affectations de projets, auteurs de versions de formulaire, accès planning et clés de stockage par utilisateur). Les IDs des enregistrements métier sont conservés. Une équipe sans superviseur conserve sa référence vide ; toute référence utilisateur non vide mais non résolue, les structures invalides, les correspondances plusieurs-vers-un et les collisions de clés bloquent le résultat ; les permissions superviseur globales ne sont pas traitées comme des IDs. La route `POST /api/migration/preview` exécute désormais ce remappage en mode diagnostic et retourne uniquement son statut, son nombre de comptes concernés et ses anomalies — jamais les données transformées ni les hashes. Le mapping du compte administrateur principal est utilisé comme candidat de diagnostic uniquement et reste explicitement à confirmer. La prévisualisation n'effectue aucune écriture et `readyForImport` reste faux tant que la confirmation et les autres contrôles ne sont pas satisfaits.
 
 
 
-Le schéma `0004_migration_import_resume.sql` prépare les métadonnées d'un import reprenable : empreinte source unique, mapping confirmé, manifeste et reçus idempotents par lot. Il ne stocke pas le fichier source ni les données métier. Le protocole et les étapes restantes sont décrits dans `docs/MIGRATION_IMPORT_PROTOCOL.md`. Les routes d'import ne sont pas encore implémentées.
+Le schéma `0004_migration_import_resume.sql` prépare les métadonnées d'un import reprenable : empreinte source unique, mapping confirmé, manifeste et reçus idempotents par lot. Il ne stocke pas le fichier source ni les données métier. Le protocole et les étapes restantes sont décrits dans `docs/MIGRATION_IMPORT_PROTOCOL.md`. Les routes d’import sont implémentées, mais aucune importation réelle ni aucun déploiement n’a été effectué.
 `cloudflare/worker/migration-relations.ts` complète ce contrôle par une vérification en lecture seule des références entre comptes, équipes, sociétés, tâches, plannings, sorties, activités, contrôles qualité, corrections, congés, objectifs, projets, versions de formulaires et affectations société/tâches. Les références manquantes ou inconnues sont remontées dans `relationshipReport` et bloquent également `readyForImport`. Les champs facultatifs vides restent acceptés ; aucun identifiant métier n'est modifié.
 
 ## API de données — bootstrap en lecture seule
@@ -106,3 +106,18 @@ Toutes ces routes utilisent la session HttpOnly OWTrackers et vérifient l'origi
 - `POST /api/access/planning` : modifie l'accès d'un compte. Corps JSON : `{"userId":"...","enabled":true}` (admin uniquement).
 
 Les écritures de permissions et d'accès planning sont regroupées avec leur entrée d'audit dans un batch D1. Les permissions de base des rôles sont calculées côté Worker ; les permissions configurables du superviseur sont limitées à la liste autorisée par le code. Ces routes ne remplacent pas encore les contrôles d'accès des opérations métier, qui devront être ajoutés à chaque domaine avant la bascule.
+
+
+## Panneau de migration et routage same-origin
+
+Le panneau `src/components/management/CloudflareMigrationPanel.tsx` est intégré aux paramètres administrateur. Il permet d’initialiser le premier administrateur Cloudflare (avec le secret temporaire), de se connecter, de sélectionner une sauvegarde, de demander la prévisualisation, puis de lancer/reprendre l’import ou de demander un rollback confirmé. Le panneau n’effectue pas le cutover de l’application : `App.tsx` continue d’utiliser le stockage local.
+
+`functions/api/[[path]].ts` est un proxy Cloudflare Pages same-origin. Dans les paramètres Pages du projet OWTrackers, configurer un Service Binding nommé `API_WORKER` pointant vers le Worker `owtrackers-api`. Le proxy transmet la requête originale (Origin et cookie inclus) et la réponse du Worker (dont `Set-Cookie`). Sans ce binding, il répond 503 et n’essaie pas d’appeler un autre hôte. Le Worker et Pages doivent être déployés sur le même compte Cloudflare dédié à OWTrackers ; ne pas utiliser le compte du projet TLMail.
+
+## Limites avant production
+
+- Le schéma D1, les routes de migration et le proxy Pages n’ont pas encore été testés sur une base D1 réelle.
+- Les mutations métier Cloudflare ne sont pas encore implémentées ; `/api/data/bootstrap` reste en lecture seule.
+- La connexion principale de `App.tsx` et les lectures/écritures métier restent locales.
+- Le panneau de migration est prêt côté code, mais il ne fonctionnera qu’après le Worker, D1, le secret `SETUP_SECRET`, le paramètre `APP_ORIGIN` et le Service Binding Pages.
+- Aucun identifiant Cloudflare, secret, déploiement ou changement de données n’a été créé ou effectué dans cette phase.
