@@ -103,7 +103,7 @@ export function remapMigrationUserIds(
         issues.push({ code: "INVALID_TEAM_RECORD", path: `${TEAM_KEY}[${index}]` });
         return value;
       }
-      return { ...value, supervisorId: remapRequired(value.supervisorId, `${TEAM_KEY}[${index}].supervisorId`) };
+      return { ...value, supervisorId: remapOptional(value.supervisorId, `${TEAM_KEY}[${index}].supervisorId`) };
     });
   }
 
