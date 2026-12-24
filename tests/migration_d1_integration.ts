@@ -216,6 +216,18 @@ async function main() {
   const createVersion = createdCompany.data.results[0].updatedAt as string;
   assert.ok(createVersion);
 
+  const missingReference = await api("/api/data/mutations", "POST", {
+    operationId: "operation-missing-reference-0001",
+    operations: [{
+      operation: "create",
+      collection: "reference_times",
+      recordId: "reference-missing-task",
+      payload: { id: "reference-missing-task", companyId: "company-2", taskId: "missing-task", referenceMinutes: 10 },
+    }],
+  }, cookie);
+  assert.equal(missingReference.response.status, 409);
+  assert.equal(missingReference.data.error, "data_mutation_conflict");
+
   const updatedCompany = await api("/api/data/mutations", "POST", {
     operationId: "operation-update-company-0001",
     operations: [{
