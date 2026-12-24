@@ -9,6 +9,8 @@ import { acquireMigrationBatch } from "./migration-import-acquire";
 import { verifyMigrationChunk, type MigrationImportManifest } from "./migration-import-manifest";
 import { applyImportChunkIdempotently } from "./migration-import-write";
 import { finalizeMigrationBatch } from "./migration-import-finalize";
+import { rollbackMigrationBatch } from "./migration-import-rollback";
+import { stableJson } from "./migration-import-manifest";
 import { validateMigrationRelations } from "./migration-relations";
 import { hasBlockingMigration } from "./migration-write-guard";
 interface D1Statement {
@@ -796,8 +798,8 @@ export default {
           return json({ error: "invalid_chunk_request" }, 400);
         }
         const state = await env.DB.prepare(
-          "SELECT b.status, s.manifest_json FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?"
-        ).bind(batchId).first<{ status: string; manifest_json: string }>();
+          "SELECT b.status, b.started_by, s.manifest_json FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?"
+        ).bind(batchId).first<{ status: string; started_by: string; manifest_json: string }>();
         if (!state) return json({ error: "migration_not_found" }, 404);
         if (state.status !== "running" && state.status !== "failed") {
           return json({ error: "migration_not_resumable", status: state.status }, 409);
@@ -832,7 +834,7 @@ export default {
           batchId,
           chunk,
           expected.contentDigest,
-          actor.id,
+          state.started_by,
           new Date().toISOString(),
         );
         return json({ batchId, chunkKey: chunk.chunkKey, status: result });
@@ -853,6 +855,115 @@ export default {
         if (result.status === "not_found") return json({ error: "migration_not_found" }, 404);
         if (result.status === "incomplete") return json({ error: "migration_chunks_incomplete", ...result }, 409);
         if (result.status === "not_resumable") return json({ error: "migration_not_resumable", ...result }, 409);
+        return json({ batchId, ...result });
+      }
+
+
+      if (request.method === "POST" && path === "/api/migration/rollback") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (!(request.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) {
+          return json({ error: "content_type_must_be_json" }, 415);
+        }
+        const parsed = await readJsonLimited(request, 50 * 1024 * 1024);
+        if (parsed.error || !parsed.value) {
+          return json({ error: parsed.error ?? "invalid_json" }, parsed.error === "body_too_large" ? 413 : 400);
+        }
+        const body = parsed.value;
+        const batchId = typeof body.batchId === "string" ? body.batchId : "";
+        if (!batchId || batchId.length > 100) return json({ error: "invalid_batch_id" }, 400);
+        const state = await env.DB.prepare(
+          "SELECT b.status, b.started_by, b.source_digest, s.manifest_json, s.user_mapping_json, s.primary_admin_source_id, s.primary_admin_target_id FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?"
+        ).bind(batchId).first<{
+          status: string; started_by: string; source_digest: string; manifest_json: string;
+          user_mapping_json: string; primary_admin_source_id: string; primary_admin_target_id: string;
+        }>();
+        if (!state) return json({ error: "migration_not_found" }, 404);
+        if (state.status === "rolled_back") return json({ batchId, status: "rolled_back", alreadyRolledBack: true });
+        if (!["running", "failed", "completed"].includes(state.status)) {
+          return json({ error: "migration_not_rollbackable", status: state.status }, 409);
+        }
+        const backup = body.backup;
+        const report = validateMigrationEnvelope(backup);
+        if (!report || report.errors.length || !backup || typeof backup !== "object" || Array.isArray(backup)) {
+          return json({ error: "invalid_backup_envelope_or_keys" }, 400);
+        }
+        const sourceDigest = await sha256(JSON.stringify(backup));
+        if (sourceDigest !== state.source_digest || body.sourceDigest !== sourceDigest) {
+          return json({ error: "source_digest_mismatch" }, 409);
+        }
+        const backupObject = backup as Record<string, unknown>;
+        const entries = backupObject.entries as Record<string, unknown>;
+        let storedManifest: MigrationImportManifest;
+        let userMapping: Record<string, string>;
+        try {
+          storedManifest = JSON.parse(state.manifest_json) as MigrationImportManifest;
+          userMapping = JSON.parse(state.user_mapping_json) as Record<string, string>;
+        } catch {
+          return json({ error: "migration_state_invalid" }, 500);
+        }
+        const sourceAccounts = Array.isArray(entries.owtrackers_accounts_v2)
+          ? entries.owtrackers_accounts_v2.filter((item): item is SourceMigrationAccount =>
+              Boolean(item) && typeof item === "object" && !Array.isArray(item))
+          : [];
+        const primaryAccounts = sourceAccounts.filter((item) => item.isPrimaryAdmin === true);
+        if (primaryAccounts.length !== 1 ||
+            primaryAccounts[0].id !== state.primary_admin_source_id ||
+            userMapping[state.primary_admin_source_id] !== state.primary_admin_target_id) {
+          return json({ error: "primary_admin_mapping_mismatch" }, 409);
+        }
+        const newUserTargetIds = new Set(
+          storedManifest.chunks.filter((item) => item.target === "users").flatMap((item) => item.recordIds),
+        );
+        const relationshipReport = validateMigrationRelations(remapMigrationUserIds(entries, userMapping).entries);
+        if (!relationshipReport.valid) return json({ error: "migration_relationships_invalid" }, 409);
+        const plan = buildMigrationImportPlan(entries, userMapping, newUserTargetIds);
+        if (!plan.valid) return json({ error: "migration_import_plan_invalid", issues: plan.issues }, 409);
+        const rebuiltManifest = await buildMigrationImportManifest(plan, sourceDigest);
+        if (stableJson(rebuiltManifest) !== stableJson(storedManifest)) {
+          return json({ error: "backup_does_not_match_migration_manifest" }, 409);
+        }
+        const receiptRows = await env.DB.prepare(
+          "SELECT chunk_key, received_digest, record_count, imported_at FROM migration_import_chunks WHERE batch_id = ? ORDER BY chunk_key"
+        ).bind(batchId).all<{
+          chunk_key: string; received_digest: string; record_count: number; imported_at: string;
+        }>();
+        const receipts = receiptRows.results ?? [];
+        const rollbackRecords: Array<{
+          chunkKey: string; target: MigrationImportChunk["target"]; collection: string;
+          recordId: string; ownerUserId: string | null; payload: Record<string, unknown>; importedAt: string;
+        }> = [];
+        for (const receipt of receipts) {
+          const expected = storedManifest.chunks.find((item) => item.chunkKey === receipt.chunk_key);
+          const chunk = plan.chunks.find((item) => item.chunkKey === receipt.chunk_key);
+          if (!expected || !chunk || expected.contentDigest !== receipt.received_digest ||
+              expected.recordCount !== receipt.record_count || chunk.records.length !== receipt.record_count ||
+              !(await verifyMigrationChunk(chunk, expected))) {
+            return json({ error: "migration_receipt_or_chunk_mismatch" }, 409);
+          }
+          for (const record of chunk.records) {
+            rollbackRecords.push({
+              chunkKey: chunk.chunkKey,
+              target: chunk.target,
+              collection: chunk.collection,
+              recordId: record.recordId,
+              ownerUserId: record.ownerUserId,
+              payload: record.payload,
+              importedAt: receipt.imported_at,
+            });
+          }
+        }
+        const result = await rollbackMigrationBatch(
+          env.DB,
+          batchId,
+          state.started_by,
+          receipts,
+          rollbackRecords,
+          new Date().toISOString(),
+        );
+        if (result.status === "not_found") return json({ error: "migration_not_found" }, 404);
+        if (result.status === "not_rollbackable") return json({ error: "migration_not_rollbackable", ...result }, 409);
         return json({ batchId, ...result });
       }
 
