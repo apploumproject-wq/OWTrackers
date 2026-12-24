@@ -10,7 +10,7 @@ export interface ScopeActor {
 export interface ScopeAccount {
   id: string;
   role: ScopeRole;
-  accountStatus?: string;
+  accountStatus: string;
   teamId?: string | null;
   supervisorId?: string | null;
 }
@@ -62,7 +62,7 @@ export function resolveDataScope(
   for (const account of accounts) {
     if (
       account.id !== actor.id &&
-      account.accountStatus !== "archive" &&
+      account.accountStatus === "actif" &&
       account.teamId &&
       teamIds.has(account.teamId) &&
       account.supervisorId === actor.id
