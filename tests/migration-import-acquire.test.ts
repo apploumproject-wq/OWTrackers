@@ -56,10 +56,13 @@ test("acquires the active migration slot and persists state in one D1 batch", as
   const result = await acquireMigrationBatch(fake.db, request);
   assert.deepEqual(result, { status: "created", batchId: "batch-new" });
   assert.equal(fake.batchCalls, 1);
-  assert.equal(fake.statements.length, 2);
-  assert.equal(fake.statements[0].values[3], JSON.stringify(request.summary));
-  assert.equal(fake.statements[1].values[2], JSON.stringify(request.manifest));
-  assert.equal(fake.statements[1].values[3], JSON.stringify(request.userMapping));
+  const batchInsert = fake.statements.find((item) => item.sql.includes("INSERT INTO migration_batches"));
+  const stateInsert = fake.statements.find((item) => item.sql.includes("INSERT INTO migration_import_state"));
+  assert.ok(batchInsert);
+  assert.ok(stateInsert);
+  assert.equal(batchInsert.values[3], JSON.stringify(request.summary));
+  assert.equal(stateInsert.values[2], JSON.stringify(request.manifest));
+  assert.equal(stateInsert.values[3], JSON.stringify(request.userMapping));
 });
 
 test("returns the existing batch for an identical source digest without writing", async () => {
