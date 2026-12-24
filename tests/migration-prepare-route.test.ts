@@ -38,6 +38,12 @@ class FakeStatement {
   bind(...values: unknown[]): this { this.values = values; return this; }
   async first<T>(): Promise<T | null> {
     if (this.query.includes("FROM sessions s JOIN users u")) return actor as T;
+    if (this.query.includes("FROM migration_import_state WHERE batch_id")) {
+      return this.state.existingBatch ? {
+        user_mapping_json: JSON.stringify({ "local-admin": "cloud-admin", "local-agent": "cloud-agent" }),
+        manifest_json: JSON.stringify({ schemaVersion: 1, sourceDigest: digest, totalRecordCount: 0, chunks: [] }),
+      } as T : null;
+    }
     if (this.query.includes("JOIN migration_import_state s ON s.batch_id = b.id WHERE b.source_digest")) {
       return this.state.existingBatch ? { id: "existing-migration", status: "failed" } as T : null;
     }
@@ -133,8 +139,8 @@ test("prepare resumes the existing same-digest batch without requiring a new map
   const state = { acquired: false, batchCalls: 0, existingBatch: true };
   const response = await worker.fetch(makeRequest({ userMapping: undefined }), makeEnv(state));
   assert.equal(response.status, 200);
-  const body = await response.json() as { batchId: string; status: string; resumed: boolean };
-  assert.deepEqual(body, { batchId: "existing-migration", status: "failed", resumed: true });
+  const body = await response.json() as { batchId: string; status: string; resumed: boolean; userMapping: Record<string, string>; newUserTargetIds: string[] };
+  assert.deepEqual(body, { batchId: "existing-migration", status: "failed", resumed: true, sourceDigest: digest, totalRecordCount: 0, chunkCount: 0, userMapping: { "local-admin": "cloud-admin", "local-agent": "cloud-agent" }, newUserTargetIds: [] });
   assert.equal(state.batchCalls, 0);
 });
 
