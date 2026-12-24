@@ -34,6 +34,33 @@ export interface CloudflareDataMutationResult {
   updatedAt: string | null;
 }
 
+export interface CloudflareExcelImportRow {
+  rowNumber?: number;
+  fullName: string;
+  matricule: string;
+  role?: "employee" | "supervisor" | "manager" | "admin";
+  rawRole?: string;
+  rawProjects?: string;
+  projectIds?: string[];
+}
+
+export interface CloudflareExcelImportAccount {
+  id: string;
+  fullName: string;
+  matricule: string;
+  role: "employee" | "supervisor" | "manager";
+  roleLabel: string;
+  assignedProjects: string[];
+  provisionalPassword: string;
+}
+
+export interface CloudflareExcelImportResponse {
+  createdAccounts: CloudflareExcelImportAccount[];
+  rejectedItems: Array<{ rowNumber: number; fullName: string; matricule: string; reason: string }>;
+  createdCount: number;
+  rejectedCount: number;
+}
+
 type ApiErrorBody = { error?: unknown; message?: unknown };
 
 export class CloudflareDataError extends Error {
@@ -153,6 +180,30 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return payload as T;
 }
 
+function isExcelImportResponse(value: unknown): value is CloudflareExcelImportResponse {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const result = value as Record<string, unknown>;
+  if (!Array.isArray(result.createdAccounts) || !Array.isArray(result.rejectedItems) ||
+      typeof result.createdCount !== "number" || typeof result.rejectedCount !== "number" ||
+      result.createdCount !== result.createdAccounts.length || result.rejectedCount !== result.rejectedItems.length) return false;
+  const validAccounts = result.createdAccounts.every((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    const account = item as Record<string, unknown>;
+    return typeof account.id === "string" && typeof account.fullName === "string" &&
+      typeof account.matricule === "string" && ["employee", "supervisor", "manager"].includes(String(account.role)) &&
+      typeof account.roleLabel === "string" && Array.isArray(account.assignedProjects) &&
+      account.assignedProjects.every((project) => typeof project === "string") &&
+      typeof account.provisionalPassword === "string";
+  });
+  const validRejections = result.rejectedItems.every((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    const rejected = item as Record<string, unknown>;
+    return typeof rejected.rowNumber === "number" && typeof rejected.fullName === "string" &&
+      typeof rejected.matricule === "string" && typeof rejected.reason === "string";
+  });
+  return validAccounts && validRejections;
+}
+
 function isMutationResults(value: unknown, expectedCount: number): value is { results: CloudflareDataMutationResult[] } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const results = (value as Record<string, unknown>).results;
@@ -173,6 +224,41 @@ export const cloudflareDataService = {
       throw new CloudflareDataError("La réponse de synchronisation est invalide.", 502, "invalid_bootstrap_response");
     }
     return result;
+  },
+
+  async importUsers(
+    operationId: string,
+    rows: readonly CloudflareExcelImportRow[],
+  ): Promise<CloudflareExcelImportResponse> {
+    if (!/^[A-Za-z0-9._:-]{16,100}$/.test(operationId)) {
+      throw new CloudflareDataError("L’identifiant de reprise est invalide.", 400, "invalid_operation_id");
+    }
+    if (!rows.length) {
+      throw new CloudflareDataError("Aucune ligne à importer.", 400, "invalid_import_rows");
+    }
+
+    const combined: CloudflareExcelImportResponse = {
+      createdAccounts: [],
+      rejectedItems: [],
+      createdCount: 0,
+      rejectedCount: 0,
+    };
+    for (let offset = 0, chunkIndex = 0; offset < rows.length; offset += 10, chunkIndex += 1) {
+      const chunk = rows.slice(offset, offset + 10);
+      const chunkOperationId = `${operationId}:excel:${chunkIndex}`;
+      const result = await postJson<unknown>("/users/import", {
+        operationId: chunkOperationId,
+        rows: chunk,
+      });
+      if (!isExcelImportResponse(result)) {
+        throw new CloudflareDataError("La réponse d’import Excel est invalide.", 502, "invalid_excel_import_response");
+      }
+      combined.createdAccounts.push(...result.createdAccounts);
+      combined.rejectedItems.push(...result.rejectedItems);
+      combined.createdCount += result.createdCount;
+      combined.rejectedCount += result.rejectedCount;
+    }
+    return combined;
   },
 
   async mutate(operationId: string, operations: readonly CloudflareDataMutationOperation[]): Promise<CloudflareDataMutationResult[]> {
