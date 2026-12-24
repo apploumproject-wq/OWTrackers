@@ -185,12 +185,12 @@ test("chunk retry with a different digest is rejected", async () => {
 });
 
 test("new chunk is committed with its receipt in one D1 batch", async () => {
-  const { db, batchCalls } = fakeDb();
+  const fake = fakeDb();
   const result = await applyImportChunkIdempotently(
-    db, "batch-1", base, digest, "admin-1", "2026-01-01T00:00:00.000Z",
+    fake.db, "batch-1", base, digest, "admin-1", "2026-01-01T00:00:00.000Z",
   );
   assert.equal(result, "imported");
-  assert.equal(batchCalls, 1);
+  assert.equal(fake.batchCalls, 1);
 });
 
 test("concurrent identical retry recognizes the winner's durable receipt", async () => {
