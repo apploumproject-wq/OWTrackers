@@ -339,6 +339,35 @@ export const cloudflareDataService = {
     return postAction("/shift/complete", operationId);
   },
 
+  async savePlanningManualRow(
+    operationId: string,
+    input: {
+      weekStartYmd: string;
+      dateYmd: string;
+      slotIndex: number;
+      matricule: string;
+      employeeName: string;
+      startTime: string;
+      endTime: string;
+      motif: string;
+      remplacant: string;
+    },
+  ) {
+    return postAction("/planning/manual-row", operationId, input);
+  },
+
+  async addPlanningDayRow(operationId: string, dateYmd: string) {
+    return postAction("/planning/day-row/add", operationId, { dateYmd });
+  },
+
+  async deletePlanningManualRow(operationId: string, dateYmd: string, slotIndex: number) {
+    return postAction("/planning/manual-row/delete", operationId, { dateYmd, slotIndex });
+  },
+
+  async setPlanningAccess(operationId: string, userId: string, authorized: boolean) {
+    return postAction("/planning/access", operationId, { userId, authorized });
+  },
+
   async createOutingRequest(
     operationId: string,
     input: { reason: "sortie_medecin" | "sortie_personnelle"; details?: string; plannedWindow?: string },
