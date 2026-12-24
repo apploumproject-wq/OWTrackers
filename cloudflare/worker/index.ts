@@ -812,6 +812,21 @@ export default {
             !(await verifyMigrationChunk(chunk, expected))) {
           return json({ error: "chunk_does_not_match_manifest" }, 409);
         }
+        if (chunk.target !== "users") {
+          const userChunks = manifest.chunks.filter((item) => item.target === "users");
+          if (userChunks.length) {
+            const priorReceipts = await env.DB.prepare(
+              "SELECT chunk_key, received_digest, record_count FROM migration_import_chunks WHERE batch_id = ?"
+            ).bind(batchId).all<{ chunk_key: string; received_digest: string; record_count: number }>();
+            const receiptMap = new Map((priorReceipts.results ?? []).map((item) => [item.chunk_key, item]));
+            const usersReady = userChunks.every((item) => {
+              const receipt = receiptMap.get(item.chunkKey);
+              return Boolean(receipt && receipt.received_digest === item.contentDigest &&
+                receipt.record_count === item.recordCount);
+            });
+            if (!usersReady) return json({ error: "user_chunks_required_first" }, 409);
+          }
+        }
         const result = await applyImportChunkIdempotently(
           env.DB,
           batchId,
@@ -827,8 +842,12 @@ export default {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
         if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
-        const body = await readJson(request);
-        const batchId = typeof body?.batchId === "string" ? body.batchId : "";
+        if (!(request.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) {
+          return json({ error: "content_type_must_be_json" }, 415);
+        }
+        const parsed = await readJsonLimited(request, 16 * 1024);
+        if (parsed.error || !parsed.value) return json({ error: parsed.error ?? "invalid_json" }, 400);
+        const batchId = typeof parsed.value.batchId === "string" ? parsed.value.batchId : "";
         if (!batchId || batchId.length > 100) return json({ error: "invalid_batch_id" }, 400);
         const result = await finalizeMigrationBatch(env.DB, batchId, new Date().toISOString());
         if (result.status === "not_found") return json({ error: "migration_not_found" }, 404);
