@@ -1453,7 +1453,7 @@ export default {
         const auditIds = operations.map(() => "aud_" + crypto.randomUUID());
         let built: ReturnType<typeof buildGlobalDataMutationStatements>;
         try {
-          built = buildGlobalDataMutationStatements(env.DB, actor, operations, existingRecords, now, auditIds);
+          built = buildGlobalDataMutationStatements(env.DB, { id: actor.id, role: actor.role as "admin" | "manager" }, operations, existingRecords, now, auditIds);
         } catch (error) {
           const code = error instanceof Error ? error.message : "invalid_mutation";
           const status = code.startsWith("FORBIDDEN") ? 403 : 400;
