@@ -12,7 +12,7 @@ const validEntries = () => ({
   owtrackers_tasks_v1: [{ id: "task-1" }],
   owtrackers_form_templates_v1: [{ id: "template-1" }],
   owtrackers_qc_criteria_v1: [{ id: "criterion-1" }],
-  owtrackers_schedules_v2: [{ id: "schedule-1", userId: "employee", teamId: "team-1" }],
+  owtrackers_schedules_v2: [{ userId: "employee", teamId: "" }],
   owtrackers_outing_requests_v2: [{ id: "outing-1", userId: "employee", teamId: "team-1", reviewedBy: "Administrateur principal" }],
   owtrackers_ref_times_v1: [{ id: "ref-1", companyId: "company-1", taskId: "task-1" }],
   owtrackers_objectives_v2: [
