@@ -755,6 +755,43 @@ async function main() {
   }, importedEmployeeCookie);
   assert.equal(absentAfterTreatment.response.status, 200, JSON.stringify(absentAfterTreatment.data));
 
+  const createOutingRequestBody = {
+    operationId: "operation-imported-employee-create-outing-request-001",
+    reason: "sortie_medecin",
+    details: "Rendez-vous médical",
+    plannedWindow: "14:00-15:00",
+  };
+  const createdOutingRequest = await api("/api/outing-requests", "POST", createOutingRequestBody, importedEmployeeCookie);
+  assert.equal(createdOutingRequest.response.status, 200, JSON.stringify(createdOutingRequest.data));
+  assert.equal(createdOutingRequest.data.request.status, "en_attente");
+  const createdOutingRequestReplay = await api("/api/outing-requests", "POST", createOutingRequestBody, importedEmployeeCookie);
+  assert.equal(createdOutingRequestReplay.response.status, 200, JSON.stringify(createdOutingRequestReplay.data));
+  assert.equal(createdOutingRequestReplay.data.replayed, true);
+  const outingRequestId = createdOutingRequest.data.request.id as string;
+  const reviewOutingRequestBody = {
+    operationId: "operation-admin-review-outing-request-001",
+    requestId: outingRequestId,
+    decision: "approuvee",
+  };
+  const reviewedOutingRequest = await api("/api/outing-requests/review", "POST", reviewOutingRequestBody, cookie);
+  assert.equal(reviewedOutingRequest.response.status, 200, JSON.stringify(reviewedOutingRequest.data));
+  assert.equal(reviewedOutingRequest.data.request.status, "approuvee");
+  const reviewedOutingRequestReplay = await api("/api/outing-requests/review", "POST", reviewOutingRequestBody, cookie);
+  assert.equal(reviewedOutingRequestReplay.response.status, 200, JSON.stringify(reviewedOutingRequestReplay.data));
+  assert.equal(reviewedOutingRequestReplay.data.replayed, true);
+  const approvedOutingStart = await api("/api/shift/start-outing", "POST", {
+    operationId: "operation-imported-employee-start-approved-outing-001",
+    reason: "sortie_medecin",
+    authorizationRequestId: outingRequestId,
+  }, importedEmployeeCookie);
+  assert.equal(approvedOutingStart.response.status, 200, JSON.stringify(approvedOutingStart.data));
+  assert.equal(approvedOutingStart.data.shiftState.activeTimer.authorizationStatus, "approuvee");
+  const approvedOutingCompletion = await api("/api/shift/complete", "POST", {
+    operationId: "operation-imported-employee-complete-approved-outing-001",
+  }, importedEmployeeCookie);
+  assert.equal(approvedOutingCompletion.response.status, 200, JSON.stringify(approvedOutingCompletion.data));
+  assert.equal(approvedOutingCompletion.data.activity.authorizationStatus, "approuvee");
+
   const importedSupervisorLogin = await api("/api/auth/login", "POST", {
     identifier: "IMPORT-002",
     password: "2026-OWT-IMPORT-002",
