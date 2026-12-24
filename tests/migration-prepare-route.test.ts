@@ -50,7 +50,8 @@ class FakeStatement {
   }
   async all<T>(): Promise<{ results?: T[] }> {
     if (this.query.includes("SELECT id, username, matricule, email, role, is_primary_admin FROM users")) {
-      return { results: destinationUsers as T[] };
+      const changed = this.state.acquired && this.state.changeAfterAcquire;
+      return { results: (changed ? [...destinationUsers, { id: "concurrent-user", username: "concurrent", matricule: null, email: null, role: "employee", is_primary_admin: 0 }] : destinationUsers) as T[] };
     }
     return { results: [] };
   }
@@ -134,4 +135,14 @@ test("prepare resumes the existing same-digest batch without requiring a new map
   const body = await response.json() as { batchId: string; status: string; resumed: boolean };
   assert.deepEqual(body, { batchId: "existing-migration", status: "failed", resumed: true });
   assert.equal(state.batchCalls, 0);
+});
+
+test("prepare leaves a failed blocking batch if destination accounts change during acquisition", async () => {
+  const state = { acquired: false, batchCalls: 0, changeAfterAcquire: true };
+  const response = await worker.fetch(makeRequest(), makeEnv(state));
+  assert.equal(response.status, 409);
+  const body = await response.json() as { error: string; status: string };
+  assert.equal(body.error, "destination_changed_after_lock");
+  assert.equal(body.status, "failed");
+  assert.equal(state.batchCalls, 1);
 });
