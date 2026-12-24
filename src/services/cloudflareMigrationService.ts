@@ -111,6 +111,8 @@ function migrationErrorMessage(code: string): string {
   if (code === "user_chunks_required_first") return "Les nouveaux comptes doivent être importés avant les données qui les utilisent.";
   if (code === "chunk_does_not_match_manifest") return "Le lot envoyé ne correspond pas à la sauvegarde validée.";
   if (code === "migration_chunks_incomplete") return "Certains lots n'ont pas encore été confirmés par le serveur.";
+  if (code === "chunk_receipt_conflict") return "Un reçu de lot est différent de celui attendu. L'import est suspendu.";
+  if (code === "import_record_conflict") return "Une donnée existe déjà ou ne respecte pas les relations attendues. Aucune ligne de ce lot n'a été importée.";
   if (code === "rollback_precondition_failed") return "Le retour arrière a été refusé : des données ont changé depuis l'import. Aucune ligne n'a été supprimée.";
   if (code === "source_digest_mismatch") return "Le fichier sélectionné n'est pas exactement celui qui a été prévisualisé.";
   return code;
