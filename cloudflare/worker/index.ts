@@ -604,9 +604,13 @@ export default {
             return json({ error: "migration_state_invalid" }, 500);
           }
           if (!storedManifest || storedManifest.sourceDigest !== sourceDigest ||
-              !Array.isArray(storedManifest.chunks) || !storedMapping ||
-              typeof storedMapping !== "object" || Array.isArray(storedMapping) ||
-              Object.values(storedMapping).some((value) => typeof value !== "string")) {
+              !Number.isSafeInteger(storedManifest.totalRecordCount) || storedManifest.totalRecordCount < 0 ||
+              !Array.isArray(storedManifest.chunks) ||
+              storedManifest.chunks.some((item) => !item || !Array.isArray(item.recordIds) ||
+                item.recordIds.some((id) => typeof id !== "string" || !id.trim())) ||
+              !storedMapping || typeof storedMapping !== "object" || Array.isArray(storedMapping) ||
+              Object.entries(storedMapping).some(([key, value]) =>
+                !key.trim() || typeof value !== "string" || !value.trim())) {
             return json({ error: "migration_state_invalid" }, 500);
           }
           const newUserTargetIds = [...new Set(
