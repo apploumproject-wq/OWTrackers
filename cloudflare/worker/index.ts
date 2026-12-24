@@ -2039,9 +2039,12 @@ export default {
           return json({ error: "invalid_user_profile" }, 500);
         }
         const teamId = typeof profile.teamId === "string" ? profile.teamId : "";
-        const assignedTeamIds = Array.isArray(project.assignedTeamIds) ? project.assignedTeamIds : [];
-        const addedEmployeeIds = Array.isArray(project.addedEmployeeIds) ? project.addedEmployeeIds : [];
-        const excludedEmployeeIds = Array.isArray(project.excludedEmployeeIds) ? project.excludedEmployeeIds : [];
+        const assignedTeamIds = project.assignedTeamIds === undefined ? [] : project.assignedTeamIds;
+        const addedEmployeeIds = project.addedEmployeeIds === undefined ? [] : project.addedEmployeeIds;
+        const excludedEmployeeIds = project.excludedEmployeeIds === undefined ? [] : project.excludedEmployeeIds;
+        const validStringArray = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string");
+        if (!validStringArray(assignedTeamIds) || !validStringArray(addedEmployeeIds) ||
+            !validStringArray(excludedEmployeeIds)) return json({ error: "invalid_project_data" }, 500);
         const isAssigned = addedEmployeeIds.includes(actor.id) ||
           Boolean(teamId && assignedTeamIds.includes(teamId) && !excludedEmployeeIds.includes(actor.id));
         if (!isAssigned) return json({ error: "project_not_assigned" }, 403);
@@ -2058,7 +2061,10 @@ export default {
         }
         const version = formVersion as Record<string, unknown>;
         if (typeof version.id !== "string" || typeof version.versionNumber !== "number" ||
-            !Number.isSafeInteger(version.versionNumber) || !Array.isArray(version.fields)) {
+            !Number.isSafeInteger(version.versionNumber) || !Array.isArray(version.fields) ||
+            typeof version.publishedAt !== "string" ||
+            !Number.isFinite(Date.parse(version.publishedAt)) ||
+            new Date(Date.parse(version.publishedAt)).toISOString() !== version.publishedAt) {
           return json({ error: "invalid_published_form" }, 500);
         }
         const activeFields = version.fields
@@ -2066,12 +2072,30 @@ export default {
             (field as Record<string, unknown>).active === true)
           .sort((a, b) => Number((a as Record<string, unknown>).order ?? 0) -
             Number((b as Record<string, unknown>).order ?? 0));
+        const validFormField = (field: unknown) => {
+          if (!field || typeof field !== "object" || Array.isArray(field)) return false;
+          const value = field as Record<string, unknown>;
+          return typeof value.id === "string" && Boolean(value.id.trim()) &&
+            typeof value.label === "string" && Boolean(value.label.trim()) &&
+            typeof value.type === "string" && typeof value.required === "boolean" &&
+            Number.isSafeInteger(value.order) &&
+            (value.options === undefined || (Array.isArray(value.options) && value.options.every((option) => typeof option === "string")));
+        };
+        if (!activeFields.every(validFormField)) return json({ error: "invalid_published_form" }, 500);
         const companiesSnapshot = Array.isArray(project.companies)
           ? project.companies.filter((item) => item && typeof item === "object" && !Array.isArray(item))
           : [];
         const tasksSnapshot = Array.isArray(project.tasks)
           ? project.tasks.filter((item) => item && typeof item === "object" && !Array.isArray(item))
           : [];
+        const validProjectItems = (items: unknown[]) => items.every((item) => {
+          const value = item as Record<string, unknown>;
+          return typeof value.id === "string" && Boolean(value.id) &&
+            typeof value.name === "string" && Boolean(value.name);
+        });
+        if (!validProjectItems(companiesSnapshot) || !validProjectItems(tasksSnapshot)) {
+          return json({ error: "invalid_project_data" }, 500);
+        }
         if (activeFields.length === 0 && companiesSnapshot.length === 0 && tasksSnapshot.length === 0) {
           return json({ error: "published_form_has_no_active_fields" }, 409);
         }
