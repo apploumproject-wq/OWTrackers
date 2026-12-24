@@ -672,24 +672,37 @@ export default {
         const manifest = await buildMigrationImportManifest(plan, sourceDigest);
         const batchId = "mig_" + hex(crypto.getRandomValues(new Uint8Array(16)));
         const now = new Date().toISOString();
-        const acquired = await acquireMigrationBatch(env.DB, {
-          batchId,
-          sourceLabel: typeof backupObject.sourceOrigin === "string"
-            ? backupObject.sourceOrigin.slice(0, 160) : "local-backup",
-          sourceDigest,
-          startedBy: actor.id,
-          summary: {
-            keyCount: report.keyCount,
-            recordCount: report.recordCount,
-            accountCount: report.accountCount,
-            totalImportRecordCount: plan.totalRecordCount,
-          },
-          manifest,
-          userMapping,
-          primaryAdminSourceId,
-          primaryAdminTargetId,
-          createdAt: now,
-        });
+        let acquired;
+        try {
+          acquired = await acquireMigrationBatch(env.DB, {
+                    batchId,
+                    sourceLabel: typeof backupObject.sourceOrigin === "string"
+                      ? backupObject.sourceOrigin.slice(0, 160) : "local-backup",
+                    sourceDigest,
+                    startedBy: actor.id,
+                    summary: {
+                      keyCount: report.keyCount,
+                      recordCount: report.recordCount,
+                      accountCount: report.accountCount,
+                      totalImportRecordCount: plan.totalRecordCount,
+                    },
+                    manifest,
+                    userMapping,
+                    primaryAdminSourceId,
+                    primaryAdminTargetId,
+                    createdAt: now,
+                  });
+          
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "";
+          if (message === "MIGRATION_BATCH_ACQUIRE_NOT_COMMITTED") {
+            return json({ error: "migration_in_progress" }, 409);
+          }
+          if (/unique constraint|constraint failed/i.test(message)) {
+            return json({ error: "migration_state_conflict" }, 409);
+          }
+          throw error;
+        }
         if (acquired.status === "existing") {
           return json({
             batchId: acquired.batchId,
