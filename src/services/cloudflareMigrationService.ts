@@ -231,9 +231,9 @@ export const cloudflareMigrationService = {
     preview: CloudflareMigrationPreview,
     onProgress?: (progress: CloudflareMigrationProgress) => void,
   ): Promise<{ batchId: string; alreadyCompleted: boolean }> {
-    const { batch, plan, manifest } = await this.prepareBackup(backup, preview);
+    const { batch, plan, manifest } = await cloudflareMigrationService.prepareBackup(backup, preview);
     if (batch.status === "completed") return { batchId: batch.batchId, alreadyCompleted: true };
-    const state = await this.getBatchState(batch.batchId);
+    const state = await cloudflareMigrationService.getBatchState(batch.batchId);
     if (state.chunkCount !== manifest.chunks.length ||
         state.totalRecordCount !== manifest.totalRecordCount ||
         state.chunks.length !== manifest.chunks.length ||
@@ -266,7 +266,7 @@ export const cloudflareMigrationService = {
         throw new CloudflareMigrationPreviewError("Un reçu de lot est en conflit. L'import est suspendu.", 409, "chunk_receipt_conflict");
       }
       if (current?.status === "imported") continue;
-      await this.uploadChunk(batch.batchId, chunk, expected.contentDigest);
+      await cloudflareMigrationService.uploadChunk(batch.batchId, chunk, expected.contentDigest);
       importedChunkCount += 1;
       importedRecordCount += chunk.records.length;
       onProgress?.({
@@ -278,7 +278,7 @@ export const cloudflareMigrationService = {
       });
     }
 
-    await this.finalizeBatch(batch.batchId);
+    await cloudflareMigrationService.finalizeBatch(batch.batchId);
     return { batchId: batch.batchId, alreadyCompleted: false };
   },
 
