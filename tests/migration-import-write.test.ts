@@ -241,3 +241,39 @@ test("chunk write is rejected when the batch is no longer active and no receipt 
   );
   assert.equal(fake.batchCalls, 1);
 });
+
+test("imports schedule records keyed by userId without inventing a payload ID", () => {
+  const { db, captured } = fakeDb();
+  const chunk: MigrationImportChunk = {
+    chunkKey: "app_records:schedules:0", target: "app_records", collection: "schedules", chunkIndex: 0,
+    records: [{
+      recordId: "employee-1", ownerUserId: "employee-1",
+      payload: {
+        userId: "employee-1", employeeName: "Employee One", matricule: "EMP-001",
+        teamId: "team-1", teamName: "Team 1", plannedStart: "08:30", plannedEnd: "17:30",
+        restDays: ["Samedi", "Dimanche"], isCustom: false,
+      },
+    }],
+  };
+  const statements = buildImportChunkStatements(db, "batch-1", chunk, digest, "admin-1", "2026-01-01T00:00:00.000Z");
+  assert.match(captured[0].sql, /^INSERT INTO app_records/);
+  assert.equal(captured[0].values[1], "employee-1");
+  assert.equal(JSON.parse(String(captured[0].values[3])).userId, "employee-1");
+  assert.equal("id" in JSON.parse(String(captured[0].values[3])), false);
+  assert.equal(statements.length, 2);
+});
+
+test("rejects schedule rows whose record key and owner do not match userId", () => {
+  const { db } = fakeDb();
+  const chunk: MigrationImportChunk = {
+    chunkKey: "app_records:schedules:0", target: "app_records", collection: "schedules", chunkIndex: 0,
+    records: [{
+      recordId: "different-user", ownerUserId: "employee-1",
+      payload: { userId: "employee-1", employeeName: "Employee One", matricule: "EMP-001" },
+    }],
+  };
+  assert.throws(
+    () => buildImportChunkStatements(db, "batch-1", chunk, digest, "admin-1", "2026-01-01T00:00:00.000Z"),
+    /INVALID_APP_RECORD_ID/,
+  );
+});
