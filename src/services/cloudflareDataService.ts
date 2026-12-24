@@ -339,6 +339,20 @@ export const cloudflareDataService = {
     return postAction("/shift/complete", operationId);
   },
 
+  async saveEmployeeSchedule(
+    operationId: string,
+    input: {
+      userId: string;
+      plannedStart: string;
+      plannedEnd: string;
+      restDays: string[];
+      isCustom: boolean;
+      exceptionNote?: string;
+    },
+  ) {
+    return postAction("/schedules/save", operationId, input);
+  },
+
   async savePlanningManualRow(
     operationId: string,
     input: {
