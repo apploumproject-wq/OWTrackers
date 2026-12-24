@@ -96,7 +96,7 @@ function makeRequest(overrides: Record<string, unknown> = {}) {
 test("prepare acquires the migration lock only after explicit primary-admin and account mapping confirmation", async () => {
   const state = { acquired: false, batchCalls: 0 };
   const response = await worker.fetch(makeRequest(), makeEnv(state));
-  assert.equal(response.status, 201);
+  assert.equal(response.status, 201, await response.clone().text());
   const body = await response.json() as { batchId: string; status: string; totalRecordCount: number; chunkCount: number };
   assert.equal(body.status, "running");
   assert.match(body.batchId, /^mig_[a-f0-9]{32}$/);
