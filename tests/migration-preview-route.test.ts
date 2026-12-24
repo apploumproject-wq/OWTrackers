@@ -76,6 +76,8 @@ test("server migration preview reports account matches without writing or replac
       requiresPrimaryAdminConfirmation: boolean;
       items: Array<{ sourceUserId: string; targetUserId?: string; status: string; passwordStrategy: string }>;
     };
+    remappingPlan: { valid: boolean; remappedUserCount: number; issues: Array<{ code: string; path: string }>; primaryAdminMappingRequiresConfirmation: boolean };
+    relationshipReport: { valid: boolean; checkedReferenceCount: number; issues: Array<{ code: string; path: string }> };
   };
   assert.equal(body.previewOnly, true);
   assert.equal(body.writesPerformed, false);
