@@ -46,7 +46,7 @@ export async function finalizeMigrationBatch(
 ): Promise<MigrationFinalizeResult> {
   if (typeof batchId !== "string" || !batchId.trim() ||
       typeof completedAt !== "string" ||
-      !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(completedAt) ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(completedAt) ||
       !Number.isFinite(Date.parse(completedAt)) ||
       new Date(completedAt).toISOString() !== completedAt) {
     throw new Error("INVALID_MIGRATION_FINALIZE_REQUEST");
