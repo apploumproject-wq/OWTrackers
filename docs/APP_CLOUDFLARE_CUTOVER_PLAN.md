@@ -85,7 +85,7 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 
 - Phase A : documenter les mutations actuelles de storageService et leur propriétaire/permission.
 - Phase B : implémenter et tester les mutations serveur pour les référentiels globaux et l’administration.
-- Phase C : implémenter les écritures employé et les transitions de temps/activité. Premières routes validées : `/api/shift/transition` et `/api/shift/start-treatment` ; restent les pauses, sorties, édition du timer, finalisation d'activité et contrôles qualité.
+- Phase C : implémenter les écritures employé et les transitions de temps/activité. Routes de cycle timer maintenant validées : `/api/shift/transition`, `/start-treatment`, `/start-pause`, `/start-outing`, `/update-active` et `/complete` ; restent la création/décision des demandes de sortie, la revue qualité, les autres workflows employé et le branchement de l'interface.
 - Phase D : implémenter planning, congés, sorties, qualité, corrections et projets avec les périmètres superviseur/manager.
 - Phase E : raccorder progressivement App.tsx au dépôt distant, d’abord en lecture seule puis en écriture contrôlée.
 - Phase F : tests multi-comptes/multi-appareils sur D1 de staging dans le compte Cloudflare distinct d’OWTrackers.
