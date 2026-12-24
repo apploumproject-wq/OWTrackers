@@ -1121,9 +1121,6 @@ export default {
             } catch {
               return json({ error: "invalid_team" }, 400);
             }
-            if (supervisorId && teamPayloadSupervisorMismatch(teamName, teamId)) {
-              return json({ error: "invalid_team" }, 400);
-            }
           }
           if (supervisorId) {
             const supervisor = await env.DB.prepare(
