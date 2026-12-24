@@ -240,8 +240,19 @@ export function remapMigrationUserIds(
     }
   }
 
-  // Supervisor-permission and planning-access payloads are intentionally not
-  // guessed: their persisted shape must be explicitly modelled before remap.
+  const planningAccessKey = "owtrackers_planning_access_users_v1";
+  const planningAccess = out[planningAccessKey];
+  if (planningAccess !== undefined) {
+    if (!Array.isArray(planningAccess)) {
+      issues.push({ code: "INVALID_PLANNING_ACCESS_LIST", path: planningAccessKey });
+    } else {
+      out[planningAccessKey] = planningAccess.map((id, index) =>
+        remapRequired(id, `${planningAccessKey}[${index}]`),
+      );
+    }
+  }
+
+  // Supervisor permissions are global permission strings, not user IDs.
   return {
     valid: issues.length === 0,
     entries: out,
