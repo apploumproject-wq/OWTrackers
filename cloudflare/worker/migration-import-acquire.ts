@@ -59,7 +59,7 @@ export async function acquireMigrationBatch(
   }
 
   const existing = await db.prepare(
-    "SELECT id, status FROM migration_batches WHERE source_digest = ? LIMIT 1",
+    "SELECT id, status FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back' LIMIT 1",
   ).bind(request.sourceDigest).first<{ id: string; status: string }>();
   if (existing) {
     if (!["running", "failed", "completed"].includes(existing.status)) {
@@ -78,7 +78,7 @@ export async function acquireMigrationBatch(
   try {
     const results = await db.batch([
       db.prepare(
-        "INSERT INTO migration_batches (id, source_label, started_by, status, summary_json, created_at, source_digest) SELECT ?, ?, ?, 'running', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE source_digest = ?)",
+        "INSERT INTO migration_batches (id, source_label, started_by, status, summary_json, created_at, source_digest) SELECT ?, ?, ?, 'running', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back')",
       ).bind(
         request.batchId, request.sourceLabel, request.startedBy, summaryJson,
         request.createdAt, request.sourceDigest, request.sourceDigest,
@@ -96,7 +96,7 @@ export async function acquireMigrationBatch(
     }
   } catch (error) {
     const winner = await db.prepare(
-      "SELECT id, status FROM migration_batches WHERE source_digest = ? LIMIT 1",
+      "SELECT id, status FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back' LIMIT 1",
     ).bind(request.sourceDigest).first<{ id: string; status: string }>();
     if (winner && ["running", "failed", "completed"].includes(winner.status)) {
       return {
@@ -114,7 +114,7 @@ export async function acquireMigrationBatch(
     .first<{ id: string; status: string; batch_id: string | null }>();
   if (!created || created.status !== "running" || created.batch_id !== request.batchId) {
     const winner = await db.prepare(
-      "SELECT id, status FROM migration_batches WHERE source_digest = ? LIMIT 1",
+      "SELECT id, status FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back' LIMIT 1",
     ).bind(request.sourceDigest).first<{ id: string; status: string }>();
     if (winner && ["running", "failed", "completed"].includes(winner.status)) {
       return {
