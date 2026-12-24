@@ -44,6 +44,9 @@ class FakeStatement {
   bind(...values: unknown[]): this { this.values = values; return this; }
   async first<T>(): Promise<T | null> {
     if (this.query.includes("FROM sessions s JOIN users u")) return actor as T;
+    if (this.query.includes("SELECT b.status, b.source_digest, b.summary_json")) {
+      return { status: this.state.status, source_digest: sourceDigest, summary_json: JSON.stringify({ recordCount: this.state.manifest.totalRecordCount }), manifest_json: JSON.stringify(this.state.manifest) } as T;
+    }
     if (this.query.includes("SELECT b.status, s.manifest_json")) {
       return { status: this.state.status, manifest_json: JSON.stringify(this.state.manifest) } as T;
     }
@@ -145,4 +148,26 @@ test("chunk route returns an identical receipt without writing twice", async () 
   const body = await response.json() as { status: string };
   assert.equal(body.status, "already_imported");
   assert.equal(state.batchCalls, 0);
+});
+
+test("migration state reports acknowledged chunks and remaining record counts", async () => {
+  const manifest = await makeManifest([appChunk]);
+  const expected = manifest.chunks[0];
+  const state = {
+    status: "running", manifest,
+    receipt: { received_digest: expected.contentDigest, record_count: expected.recordCount },
+    receipts: [{ chunk_key: expected.chunkKey, received_digest: expected.contentDigest, record_count: expected.recordCount, imported_at: "2026-12-24T10:00:00.000Z" }],
+    batchCalls: 0,
+  };
+  const request = new Request("https://owtrackers.example/api/migration/state?batchId=batch-1", {
+    method: "GET",
+    headers: { origin: "https://owtrackers.example", cookie: `__Host-owtrackers_session=${token}` },
+  });
+  const response = await worker.fetch(request, makeEnv(state));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { status: string; importedRecordCount: number; importedChunkCount: number; chunkCount: number };
+  assert.equal(body.status, "running");
+  assert.equal(body.importedRecordCount, 1);
+  assert.equal(body.importedChunkCount, 1);
+  assert.equal(body.chunkCount, 1);
 });
