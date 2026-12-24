@@ -27,7 +27,7 @@ function fakeDb(
     },
     async batch() {
       batchCalls += 1;
-      const receiptStatement = captured.findLast(({ sql }) => sql.includes("INSERT INTO migration_import_chunks"));
+      const receiptStatement = [...captured].reverse().find(({ sql }) => sql.includes("INSERT INTO migration_import_chunks"));
       if (batchCreatesReceipt && receiptStatement) {
         storedReceipt = {
           received_digest: String(receiptStatement.values[2]),
