@@ -116,3 +116,16 @@ test("cross-field collisions between source accounts are rejected", () => {
   assert.equal(plan.safeToPrepare, false);
   assert.ok(plan.errors.includes("SOURCE_CROSS_FIELD_IDENTIFIER_COLLISION:shared-id"));
 });
+
+test("rejects malformed PBKDF2 salt and digest instead of treating the account as importable", () => {
+  const source: SourceMigrationAccount = {
+    id: "local-emp-2", username: "agent.two", matricule: "AG-002",
+    email: "two@example.test", role: "employee",
+    passwordHash: "pbkdf2$310000$not-a-valid-salt$not-a-valid-digest",
+  };
+  const plan = buildAccountReconciliationPlan([sourceAdmin, source], destination);
+  assert.equal(plan.items[1].status, "create_new");
+  assert.equal(plan.items[1].passwordStrategy, "reset_required");
+  assert.ok(plan.warnings.includes("PASSWORD_HASH_UNRECOGNIZED:local-emp-2"));
+  assert.equal(plan.safeToPrepare, false);
+});
