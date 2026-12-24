@@ -39,7 +39,7 @@ test("remaps known user references while preserving business record IDs and sour
   assert.equal((result.entries.owtrackers_projects_v1 as any[])[0].formVersions[0].publishedById, "cloud-admin");
   assert.ok("owtrackers_shift_v2_cloud-agent" in result.entries);
   assert.ok("owtrackers_activities_v3_cloud-agent" in result.entries);
-  assert.equal((result.entries.owtrackers_activities_v3_cloud-agent as any[])[0].id, "activity-1");
+  assert.equal((result.entries["owtrackers_activities_v3_cloud-agent"] as any[])[0].id, "activity-1");
 });
 
 test("unmapped required references block the plan without guessing", () => {
