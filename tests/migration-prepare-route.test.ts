@@ -33,7 +33,7 @@ const backup = {
 const digest = createHash("sha256").update(JSON.stringify(backup)).digest("hex");
 
 class FakeStatement {
-  constructor(private readonly query: string, private readonly state: { acquired: boolean }) {}
+  constructor(private readonly query: string, private readonly state: { acquired: boolean; existingBatch?: boolean }) {}
   bind(..._values: unknown[]): this { return this; }
   async first<T>(): Promise<T | null> {
     if (this.query.includes("FROM sessions s JOIN users u")) return actor as T;
@@ -123,5 +123,14 @@ test("prepare refuses an incomplete user mapping without writes", async () => {
   const state = { acquired: false, batchCalls: 0 };
   const response = await worker.fetch(makeRequest({ userMapping: { "local-admin": "cloud-admin" } }), makeEnv(state));
   assert.equal(response.status, 400);
+  assert.equal(state.batchCalls, 0);
+});
+
+test("prepare resumes the existing same-digest batch without requiring a new mapping", async () => {
+  const state = { acquired: false, batchCalls: 0, existingBatch: true };
+  const response = await worker.fetch(makeRequest({ userMapping: undefined }), makeEnv(state));
+  assert.equal(response.status, 200);
+  const body = await response.json() as { batchId: string; status: string; resumed: boolean };
+  assert.deepEqual(body, { batchId: "existing-migration", status: "failed", resumed: true });
   assert.equal(state.batchCalls, 0);
 });
