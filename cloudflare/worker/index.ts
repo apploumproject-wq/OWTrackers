@@ -395,7 +395,7 @@ export default {
         await env.DB.prepare("DELETE FROM login_attempts WHERE attempt_key = ?").bind(attemptKey).run();
         if (!isCurrentHash && !(await hasBlockingMigration(env.DB))) {
           const upgradedHash = await hashPassword(password);
-          await env.DB.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+          await env.DB.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))")
             .bind(upgradedHash, new Date().toISOString(), account.id).run();
         }
         const token = bytesToBase64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
