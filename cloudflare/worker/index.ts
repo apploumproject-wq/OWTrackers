@@ -1332,6 +1332,18 @@ export default {
         if (password && (password.length < 12 || password.length > 256)) return json({ error: "password_too_short" }, 400);
         const profilePatch = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
           ? body.profile as Record<string, unknown> : {};
+        let assignedProjectIds: string[] | null = null;
+        if (body.assignedProjectIds !== undefined) {
+          if (!Array.isArray(body.assignedProjectIds) ||
+              body.assignedProjectIds.some((id) => typeof id !== "string" || !id.trim() || id.length > 128)) {
+            return json({ error: "invalid_project_assignments" }, 400);
+          }
+          assignedProjectIds = [...body.assignedProjectIds] as string[];
+          if (new Set(assignedProjectIds).size !== assignedProjectIds.length) {
+            return json({ error: "duplicate_project_assignment" }, 400);
+          }
+          assignedProjectIds.sort();
+        }
         const passwordFingerprint = password
           ? await saltedMutationFingerprint(password, `${actor.id}:${operationId}:user-update`)
           : null;
@@ -1344,6 +1356,7 @@ export default {
           role: typeof body.role === "string" ? body.role : null,
           accountStatus: typeof body.accountStatus === "string" ? body.accountStatus : null,
           profilePatch,
+          assignedProjectIds,
           passwordFingerprint,
         }]);
         const previousReceipt = await env.DB.prepare(
@@ -1446,6 +1459,7 @@ export default {
           }
         }
         const scheduledRole = role === "employee" || role === "supervisor";
+        if (assignedProjectIds !== null && !scheduledRole) return json({ error: "invalid_project_assignments" }, 400);
         const teamId = scheduledRole && typeof profile.teamId === "string" ? profile.teamId : "";
         const supervisorId = role === "employee" && typeof profile.supervisorId === "string" ? profile.supervisorId : "";
         const plannedStart = typeof profile.plannedStart === "string" ? profile.plannedStart : "08:00";
@@ -1547,6 +1561,27 @@ export default {
               AND EXISTS (SELECT 1 FROM app_records WHERE collection = 'schedules' AND record_id = ?)
             LIMIT 1
           `).bind(userId));
+        }
+        if (assignedProjectIds !== null) {
+          const projectRows = await env.DB.prepare(
+            "SELECT record_id, payload, updated_at, owner_user_id FROM app_records WHERE collection = 'projects' AND owner_user_id IS NULL"
+          ).all<UserProjectAssignmentRow>();
+          try {
+            const assignmentPlan = buildUserProjectAssignmentStatements(
+              env.DB,
+              { id: userId, fullName, matricule, teamId },
+              assignedProjectIds,
+              projectRows.results ?? [],
+              actor.id,
+              now,
+              (projectRows.results ?? []).map(() => "aud_" + hex(crypto.getRandomValues(new Uint8Array(12)))),
+            );
+            statements.push(...assignmentPlan.statements as unknown as D1Statement[]);
+          } catch (error) {
+            const code = error instanceof Error ? error.message : "";
+            if (code === "INVALID_PROJECT_ASSIGNMENT") return json({ error: "invalid_project_assignments" }, 400);
+            throw error;
+          }
         }
         statements.push(env.DB.prepare(
           "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) SELECT ?, ?, ?, 'user', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
