@@ -101,6 +101,10 @@ export async function finalizeMigrationBatch(
          SELECT 1 FROM migration_import_state s
          WHERE s.batch_id = migration_batches.id
            AND json_valid(s.manifest_json)
+           AND s.source_digest = ?
+           AND CAST(json_extract(s.manifest_json, '$.totalRecordCount') AS INTEGER) =
+               (SELECT COALESCE(SUM(record_count), 0) FROM migration_import_chunks c
+                WHERE c.batch_id = migration_batches.id)
            AND (SELECT COUNT(*) FROM migration_import_chunks c
                 WHERE c.batch_id = migration_batches.id) =
                json_array_length(json_extract(s.manifest_json, '$.chunks'))
@@ -115,7 +119,7 @@ export async function finalizeMigrationBatch(
                 OR actual.record_count <> json_extract(expected.value, '$.recordCount')
            )
        )`,
-  ).bind(completedAt, batchId).run();
+  ).bind(completedAt, batchId, manifest.sourceDigest).run();
 
   if (!update.success) throw new Error("MIGRATION_FINALIZE_UPDATE_FAILED");
   if ((update.meta?.changes ?? 0) > 0) return { status: "completed", alreadyCompleted: false };
