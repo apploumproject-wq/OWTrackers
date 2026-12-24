@@ -264,7 +264,7 @@ export function buildMigrationImportPlan(
     else add("app_records", "admin_config", {
       recordId: "__global__",
       ownerUserId: null,
-      payload: { id: "__global__", ...adminConfig },
+      payload: { ...adminConfig, id: "__global__" },
     }, "owtrackers_admin_config_v1");
   }
 
