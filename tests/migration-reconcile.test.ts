@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildAccountReconciliationPlan,
+  type DestinationMigrationAccount,
+  type SourceMigrationAccount,
+} from "../cloudflare/worker/migration-reconcile";
+
+const destination: DestinationMigrationAccount[] = [
+  { id: "cloud-admin", username: "cloudadmin", matricule: null, email: "admin@example.test", role: "admin", isPrimaryAdmin: true },
+  { id: "cloud-employee-1", username: "agent.one", matricule: "AG-001", email: "one@example.test", role: "employee", isPrimaryAdmin: false },
+];
+
+const sourceAdmin: SourceMigrationAccount = {
+  id: "local-admin", username: "oldadmin", email: "oldadmin@example.test",
+  fullName: "Local Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64),
+};
+
+test("primary administrator is mapped only as a confirmation candidate and keeps destination credentials", () => {
+  const plan = buildAccountReconciliationPlan([sourceAdmin], destination);
+  assert.equal(plan.safeToPrepare, true);
+  assert.equal(plan.primaryAdminTargetId, "cloud-admin");
+  assert.equal(plan.items[0].status, "primary_admin_confirmation_required");
+  assert.equal(plan.items[0].passwordStrategy, "preserve_destination");
+});
+
+test("unique matching identifiers map an existing account without importing its password", () => {
+  const source: SourceMigrationAccount = {
+    id: "local-emp-1", username: "agent.one", matricule: "AG-001",
+    email: "one@example.test", role: "employee", passwordHash: "a".repeat(32) + "$" + "b".repeat(64),
+  };
+  const plan = buildAccountReconciliationPlan([sourceAdmin, source], destination);
+  assert.equal(plan.items[1].status, "match_existing");
+  assert.equal(plan.items[1].targetUserId, "cloud-employee-1");
+  assert.equal(plan.items[1].passwordStrategy, "preserve_destination");
+});
+
+test("a new account retains its legacy password hash for login-time upgrade", () => {
+  const source: SourceMigrationAccount = {
+    id: "local-emp-2", username: "agent.two", matricule: "AG-002",
+    email: "two@example.test", role: "employee", passwordHash: "c".repeat(32) + "$" + "d".repeat(64),
+  };
+  const plan = buildAccountReconciliationPlan([sourceAdmin, source], destination);
+  assert.equal(plan.items[1].status, "create_new");
+  assert.equal(plan.items[1].passwordStrategy, "import_legacy_hash");
+});
+
+test("a missing password hash requires a reset instead of inventing credentials", () => {
+  const source: SourceMigrationAccount = {
+    id: "local-emp-2", username: "agent.two", matricule: "AG-002",
+    email: "two@example.test", role: "employee",
+  };
+  const plan = buildAccountReconciliationPlan([sourceAdmin, source], destination);
+  assert.equal(plan.items[1].passwordStrategy, "reset_required");
+});
+
+test("identifier matches to multiple destination users fail closed", () => {
+  const targets = [...destination, {
+    id: "cloud-employee-2", username: "different", matricule: "AG-001",
+    email: "different@example.test", role: "employee", isPrimaryAdmin: false,
+  }];
+  const source: SourceMigrationAccount = {
+    id: "local-emp-1", username: "agent.one", matricule: "AG-001",
+    email: "one@example.test", role: "employee",
+  };
+  const plan = buildAccountReconciliationPlan([sourceAdmin, source], targets);
+  assert.equal(plan.items[1].status, "conflict");
+  assert.equal(plan.safeToPrepare, false);
+});
+
+test("a role mismatch is a conflict and is never silently reconciled", () => {
+  const source: SourceMigrationAccount = {
+    id: "local-emp-1", username: "agent.one", matricule: "AG-001",
+    email: "one@example.test", role: "supervisor",
+  };
+  const plan = buildAccountReconciliationPlan([sourceAdmin, source], destination);
+  assert.equal(plan.items[1].status, "conflict");
+  assert.ok(plan.errors.includes("ACCOUNT_ROLE_MISMATCH:local-emp-1"));
+});
+
+test("duplicate source identifiers and a missing destination primary admin block preparation", () => {
+  const source: SourceMigrationAccount[] = [
+    sourceAdmin,
+    { id: "a", username: "same", role: "employee" },
+    { id: "b", username: "same", role: "employee" },
+  ];
+  const plan = buildAccountReconciliationPlan(source, destination.filter((user) => !user.isPrimaryAdmin));
+  assert.equal(plan.safeToPrepare, false);
+  assert.ok(plan.errors.some((error) => error.startsWith("SOURCE_IDENTIFIER_DUPLICATE:")));
+  assert.ok(plan.errors.includes("DESTINATION_PRIMARY_ADMIN_MISSING"));
+});
