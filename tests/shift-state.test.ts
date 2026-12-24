@@ -94,3 +94,69 @@ test("rejects shift payloads owned by another user or with invalid counters", as
     /INVALID_SHIFT_STATE/,
   );
 });
+
+test("updates treatment timer fields only from immutable project snapshots", async () => {
+  const { applyActiveTimerPatch } = await import("../cloudflare/worker/shift-state");
+  const current = {
+    ...createEmptyShiftState("employee-1"),
+    serviceStatus: "in_treatment" as const,
+    activeTimer: {
+      id: "timer-1",
+      type: "traitement",
+      taskId: "",
+      taskTitle: "",
+      companyId: "",
+      clientName: "",
+      projectTasksSnapshot: [{ id: "task-1", name: "Task One" }],
+      projectCompaniesSnapshot: [{ id: "company-1", name: "Company One" }],
+      formFieldsSnapshot: [{ id: "field-1", active: true, type: "short_text" }],
+      customResponses: {},
+    },
+  };
+  const updated = applyActiveTimerPatch(current, {
+    taskId: "task-1",
+    taskTitle: "Task One",
+    companyId: "company-1",
+    clientName: "Company One",
+    customResponses: { "field-1": "  REF-123  " },
+  });
+  assert.equal(updated.activeTimer?.taskTitle, "Task One");
+  assert.equal(updated.activeTimer?.clientName, "Company One");
+  assert.deepEqual(updated.activeTimer?.customResponses, { "field-1": "REF-123" });
+});
+
+test("allows partial treatment form edits before task or company selection", async () => {
+  const { applyActiveTimerPatch } = await import("../cloudflare/worker/shift-state");
+  const current = {
+    ...createEmptyShiftState("employee-1"),
+    serviceStatus: "in_treatment" as const,
+    activeTimer: {
+      id: "timer-1", type: "traitement", taskId: "", companyId: "",
+      projectTasksSnapshot: [{ id: "task-1", name: "Task One" }],
+      projectCompaniesSnapshot: [{ id: "company-1", name: "Company One" }],
+      formFieldsSnapshot: [{ id: "field-1", active: true, type: "short_text" }],
+      customResponses: {},
+    },
+  };
+  const updated = applyActiveTimerPatch(current, { customResponses: { "field-1": "Draft" } });
+  assert.deepEqual(updated.activeTimer?.customResponses, { "field-1": "Draft" });
+});
+
+test("rejects unassigned task IDs, unknown form fields, invalid emails and unsupported patch keys", async () => {
+  const { applyActiveTimerPatch } = await import("../cloudflare/worker/shift-state");
+  const current = {
+    ...createEmptyShiftState("employee-1"),
+    activeTimer: {
+      id: "timer-1", type: "traitement", taskId: "", companyId: "",
+      projectTasksSnapshot: [{ id: "task-1", name: "Task One" }],
+      projectCompaniesSnapshot: [],
+      formFieldsSnapshot: [{ id: "field-1", active: true, type: "short_text" }],
+      customResponses: {},
+    },
+  };
+  assert.throws(() => applyActiveTimerPatch(current, { taskId: "task-other" }), /INVALID_TIMER_TASK/);
+  assert.throws(() => applyActiveTimerPatch(current, { customResponses: { "unknown-field": "x" } }), /INVALID_CUSTOM_RESPONSE_FIELD/);
+  assert.throws(() => applyActiveTimerPatch(current, { recipientEmail: "not-an-email" }), /INVALID_RECIPIENT_EMAIL/);
+  assert.throws(() => applyActiveTimerPatch(current, { projectId: "project-other" }), /UNSUPPORTED_TIMER_FIELD/);
+  assert.throws(() => applyActiveTimerPatch(createEmptyShiftState("employee-1"), {}), /NO_ACTIVE_TIMER/);
+});
