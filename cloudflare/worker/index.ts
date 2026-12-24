@@ -546,7 +546,7 @@ export default {
           countsByCollection: importPlan.countsByCollection,
           issues: importPlan.issues,
         };
-        const digest = await sha256(raw);
+        const digest = await sha256(JSON.stringify(backup));
         return json({
           previewOnly: true,
           writesPerformed: false,
@@ -638,8 +638,7 @@ export default {
           targetIds.add(target);
         }
 
-        const rawBackup = JSON.stringify(backup);
-        const sourceDigest = await sha256(rawBackup);
+        const sourceDigest = await sha256(JSON.stringify(backup));
         if (typeof body.sourceDigest !== "string" || body.sourceDigest !== sourceDigest) {
           return json({ error: "source_digest_mismatch" }, 409);
         }
