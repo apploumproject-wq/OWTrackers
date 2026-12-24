@@ -244,3 +244,20 @@ test("migration client requires explicit primary administrator confirmation befo
     globalThis.fetch = originalFetch;
   }
 });
+
+test("migration client requires explicit confirmation before rollback", async () => {
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareMigrationService.rollbackBackup("batch-1", importBackup, "a".repeat(64), false),
+      /confirmation explicite/,
+    );
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
