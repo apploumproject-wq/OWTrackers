@@ -1440,7 +1440,11 @@ export default {
           ).bind(supervisorId).first<{ id: string }>();
           if (!supervisor) return json({ error: "invalid_supervisor" }, 400);
         }
-        const now = new Date().toISOString();
+        const previousUpdatedAtMs = Date.parse(target.updated_at);
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousUpdatedAtMs) ? previousUpdatedAtMs + 1 : Date.now(),
+        )).toISOString();
         const passwordHash = password ? await hashPassword(password) : target.password_hash;
         const before = { username: target.username, matricule: target.matricule, email: target.email, fullName: target.full_name, role: target.role, accountStatus: target.account_status };
         const after = { username: username || null, matricule: matricule || null, email: email || null, fullName, role, accountStatus };
