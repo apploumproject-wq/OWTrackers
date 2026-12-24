@@ -114,6 +114,7 @@ export async function rollbackMigrationBatch(
       chunkKey: receipt.chunk_key,
       receivedDigest: receipt.received_digest,
       recordCount: receipt.record_count,
+      importedAt: receipt.imported_at,
     };
   });
 
@@ -161,6 +162,7 @@ export async function rollbackMigrationBatch(
              WHERE actual.chunk_key IS NULL
                 OR actual.received_digest <> json_extract(expected.value, '$.receivedDigest')
                 OR actual.record_count <> json_extract(expected.value, '$.recordCount')
+                OR actual.imported_at <> json_extract(expected.value, '$.importedAt')
            )
            OR (SELECT COUNT(*) FROM app_records a JOIN json_each(?) e
                  ON a.collection = json_extract(e.value, '$.collection')
