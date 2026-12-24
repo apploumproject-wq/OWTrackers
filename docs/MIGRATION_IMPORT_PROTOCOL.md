@@ -11,9 +11,9 @@ Ce document décrit le protocole d'import Cloudflare. Le Worker possède mainten
 5. Aucun UPDATE ou REPLACE aveugle sur les données métier. Une collision avec un enregistrement déjà présent bloque le lot concerné ; elle ne l'écrase pas.
 6. L'import se fait par petits lots indépendants. Chaque lot et son reçu d'idempotence sont écrits dans la même transaction D1. Une reprise renvoie le même lot : si son reçu et son empreinte correspondent, le serveur répond « déjà importé » sans réécrire.
 7. Le navigateur conserve la sauvegarde source. Après interruption, l'administrateur sélectionne de nouveau le même fichier ; le serveur retourne les lots déjà confirmés et seuls les lots manquants sont renvoyés.
-8. Le lot ne passe à completed qu'après confirmation de tous les lots du manifeste et vérification des comptes et enregistrements attendus.
+8. Le lot ne passe à `completed` qu'après confirmation de tous les reçus du manifeste ; chaque reçu est écrit dans la même transaction D1 que ses lignes métier.
 9. Tant qu'un lot est `running` ou `failed`, le bootstrap métier renvoie `503 migration_in_progress` : aucun poste ne peut lire un état partiel. L'accès reprend uniquement après reprise complète ou rollback vérifié.
-9. L'import n'efface jamais le localStorage. Le basculement du frontend ne sera envisagé qu'après vérification de la cohérence du bootstrap Cloudflare et des données sur plusieurs sessions/appareils.
+10. L'import n'efface jamais le localStorage. Le basculement du frontend ne sera envisagé qu'après vérification de la cohérence du bootstrap Cloudflare et des données sur plusieurs sessions/appareils.
 
 ## Verrouillage des écritures existantes
 
