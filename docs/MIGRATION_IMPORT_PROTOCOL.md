@@ -45,9 +45,11 @@ Le schéma ne stocke pas le contenu des lots. Les routes vérifient l'authentifi
 ## Collections et cas spéciaux
 
 - owtrackers_accounts_v2 alimente la table users ; elle n'est pas copiée dans app_records.
+- **Horaires** (`owtrackers_schedules_v2`) : les objets locaux `EmployeeScheduleConfig` n'ont pas de champ `id`. La clé stable est `userId`, qui devient `record_id` D1 et `owner_user_id` après remappage. Le payload conserve `userId` et les champs horaires d'origine sans inventer de propriété `id`.
+- **États de présence** (`owtrackers_shift_v2_*`) : la clé suffixée et `userId` déterminent le `record_id` et le propriétaire.
 - owtrackers_supervisor_perms_v1 et owtrackers_planning_access_users_v1 alimentent respectivement supervisor_permissions et planning_access.
 - Les autres collections autorisées alimentent app_records avec un propriétaire serveur déterminé à partir des champs connus (userId, employeeId, etc.).
-- Les états de présence et activités sont indexés par utilisateur ; leurs suffixes de clé et champs propriétaires doivent correspondre après remappage.
+- Les activités (`owtrackers_activities_v3_*`) sont indexées par utilisateur ; leurs suffixes de clé et champs propriétaires doivent correspondre après remappage.
 - Les objets globaux (admin_config, company_task_map, planning_day_counts) nécessitent une conversion explicite et réversible vers les collections du bootstrap. Ils ne doivent pas être sérialisés arbitrairement comme des lignes métier ordinaires.
 
 ## État des tests et travaux restants
