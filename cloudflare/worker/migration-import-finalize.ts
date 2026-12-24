@@ -11,6 +11,7 @@ export interface FinalizeDatabase {
 
 interface StoredImportState {
   status: string;
+  source_digest: string;
   manifest_json: string;
 }
 
@@ -53,7 +54,7 @@ export async function finalizeMigrationBatch(
   }
 
   const stored = await db.prepare(
-    "SELECT b.status, s.manifest_json FROM migration_batches b LEFT JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?",
+    "SELECT b.status, b.source_digest, s.manifest_json FROM migration_batches b LEFT JOIN migration_import_state s ON s.batch_id = b.id WHERE b.id = ?",
   ).bind(batchId).first<StoredImportState>();
   if (!stored) return { status: "not_found" };
   if (stored.status === "completed") return { status: "completed", alreadyCompleted: true };
@@ -87,6 +88,7 @@ export async function finalizeMigrationBatch(
     expectedRecords += chunk.recordCount;
     if (!Number.isSafeInteger(expectedRecords)) throw new Error("INVALID_STORED_MIGRATION_MANIFEST");
   }
+  if (manifest.sourceDigest !== stored.source_digest) throw new Error("INVALID_STORED_MIGRATION_MANIFEST");
   if (expectedRecords !== manifest.totalRecordCount) {
     throw new Error("INVALID_STORED_MIGRATION_MANIFEST");
   }
