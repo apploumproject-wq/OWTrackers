@@ -23,6 +23,7 @@ export interface UserProjectAssignmentTarget {
 export interface UserProjectAssignmentPlan {
   statements: UserProjectAssignmentStatement[];
   changedProjectIds: string[];
+  updatedRows: UserProjectAssignmentRow[];
 }
 
 function nextUpdatedAt(now: string, previous: string): string {
@@ -91,6 +92,7 @@ export function buildUserProjectAssignmentStatements(
 
   const statements: UserProjectAssignmentStatement[] = [];
   const changedProjectIds: string[] = [];
+  const updatedRows: UserProjectAssignmentRow[] = [];
   const teamId = typeof target.teamId === "string" ? target.teamId : "";
   const label = target.matricule?.trim() || target.id;
 
@@ -132,6 +134,12 @@ export function buildUserProjectAssignmentStatements(
     };
     const beforeJson = JSON.stringify(item.payload);
     const afterJson = JSON.stringify(nextPayload);
+    updatedRows.push({
+      record_id: item.row.record_id,
+      payload: afterJson,
+      updated_at: updatedAt,
+      owner_user_id: null,
+    });
     const auditId = auditIds[changedProjectIds.length];
     if (typeof auditId !== "string" || !auditId.trim()) throw new Error("INVALID_PROJECT_ASSIGNMENT_AUDIT_ID");
 
@@ -156,5 +164,5 @@ export function buildUserProjectAssignmentStatements(
     changedProjectIds.push(item.row.record_id);
   }
 
-  return { statements, changedProjectIds };
+  return { statements, changedProjectIds, updatedRows };
 }
