@@ -234,7 +234,7 @@ test("embeds D1 reference guards in team, company-task, reference-time, objectiv
   assert.match(captured[3].sql, /collection = 'companies'/);
   assert.match(captured[6].sql, /collection = 'companies'/);
   assert.match(captured[6].sql, /collection = 'tasks'/);
-  assert.match(captured[9].sql, /\\? = 'team'/);
+  assert.ok(captured[9].sql.includes("= 'team'"));
   assert.match(captured[9].sql, /collection = 'teams'/);
   assert.match(captured[12].sql, /json_each\(\?\)/);
   assert.match(captured[12].sql, /FROM users u WHERE u.id = requested.value/);
