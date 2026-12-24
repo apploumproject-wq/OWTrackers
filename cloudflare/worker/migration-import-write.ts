@@ -2,10 +2,67 @@ import type { MigrationImportChunk } from "./migration-import-plan";
 
 export interface ImportD1Statement {
   bind(...values: unknown[]): ImportD1Statement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
 }
 
 export interface ImportD1Database {
   prepare(query: string): ImportD1Statement;
+  batch(statements: ImportD1Statement[]): Promise<unknown[]>;
+}
+
+export type ImportChunkApplyResult = "imported" | "already_imported";
+
+async function findChunkReceipt(
+  db: ImportD1Database,
+  batchId: string,
+  chunkKey: string,
+): Promise<{ received_digest: string; record_count: number } | null> {
+  return db.prepare(
+    "SELECT received_digest, record_count FROM migration_import_chunks WHERE batch_id = ? AND chunk_key = ?"
+  ).bind(batchId, chunkKey).first<{ received_digest: string; record_count: number }>();
+}
+
+/**
+ * Applies a chunk with a durable receipt in the same D1 transactional batch.
+ * If two requests race, the unique receipt key lets one win; the loser checks
+ * the committed receipt and treats an identical chunk as already imported.
+ * D1 batch atomicity is required: records and receipt must commit or roll back
+ * together. The caller must separately verify the batch is still resumable.
+ */
+export async function applyImportChunkIdempotently(
+  db: ImportD1Database,
+  batchId: string,
+  chunk: MigrationImportChunk,
+  contentDigest: string,
+  actorId: string,
+  importedAt: string,
+): Promise<ImportChunkApplyResult> {
+  const statements = buildImportChunkStatements(db, batchId, chunk, contentDigest, actorId, importedAt);
+  const existing = await findChunkReceipt(db, batchId, chunk.chunkKey);
+  if (existing) {
+    if (existing.received_digest === contentDigest && existing.record_count === chunk.records.length) {
+      return "already_imported";
+    }
+    throw new Error("CHUNK_RECEIPT_CONFLICT");
+  }
+
+  try {
+    const results = await db.batch(statements);
+    if (results.some((result) => Boolean(result && typeof result === "object" &&
+        "success" in result && (result as { success?: unknown }).success === false))) {
+      throw new Error("IMPORT_BATCH_REPORTED_FAILURE");
+    }
+    return "imported";
+  } catch (error) {
+    // A concurrent identical request may have won the unique receipt race.
+    const committed = await findChunkReceipt(db, batchId, chunk.chunkKey);
+    if (committed && committed.received_digest === contentDigest &&
+        committed.record_count === chunk.records.length) {
+      return "already_imported";
+    }
+    if (committed) throw new Error("CHUNK_RECEIPT_CONFLICT");
+    throw error;
+  }
 }
 
 const APP_COLLECTIONS = new Set([
