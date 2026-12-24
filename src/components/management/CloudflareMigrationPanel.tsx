@@ -159,11 +159,7 @@ export function CloudflareMigrationPanel() {
   };
 
   const canImport = Boolean(
-    backup && preview && localReport?.valid && preview.valid &&
-    preview.importPlan.valid && preview.remappingPlan.valid && preview.relationshipReport.valid &&
-    preview.accountReconciliation.errors.length === 0 &&
-    preview.accountReconciliation.items.every((item) => item.status !== "conflict") &&
-    confirmPrimaryAdmin
+    backup && preview && localReport?.valid && preview.valid && confirmPrimaryAdmin
   );
 
   const handleImport = async () => {
@@ -312,7 +308,7 @@ export function CloudflareMigrationPanel() {
                     <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Rubriques</div><strong>{preview.keyCount}</strong></div>
                     <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Enregistrements</div><strong>{preview.recordCount}</strong></div>
                     <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Comptes source</div><strong>{preview.accountCount}</strong></div>
-                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Lots préparés</div><strong>{preview.importPlan.valid ? preview.importPlan.totalRecordCount : "—"}</strong></div>
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Enregistrements planifiés</div><strong>{preview.importPlan.valid ? preview.importPlan.totalRecordCount : "—"}</strong></div>
                   </div>
                   <div className="space-y-1.5">
                     <div className="text-xs font-semibold text-slate-800 dark:text-white">Rapprochement des comptes</div>
@@ -323,14 +319,16 @@ export function CloudflareMigrationPanel() {
                       </div>
                     ))}
                   </div>
-                  {primaryAdminItem && (
+                  {localReport?.primaryAdminCount === 1 && (
                     <label className="flex items-start gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
                       <input type="checkbox" checked={confirmPrimaryAdmin} onChange={(e) => setConfirmPrimaryAdmin(e.target.checked)} className="mt-0.5 accent-[#A83CE2]" />
-                      <span>Je confirme que l'administrateur principal source <strong>{primaryAdminItem.sourceUserId}</strong> sera rattaché au compte Cloudflare <strong>{primaryAdminItem.targetUserId ?? preview.accountReconciliation.primaryAdminTargetId}</strong>. Son mot de passe Cloudflare sera conservé.</span>
+                      <span>{primaryAdminItem
+                        ? <>Je confirme que l’administrateur principal source <strong>{primaryAdminItem.sourceUserId}</strong> sera rattaché au compte Cloudflare <strong>{primaryAdminItem.targetUserId ?? preview.accountReconciliation.primaryAdminTargetId}</strong>. Son mot de passe Cloudflare sera conservé.</>
+                        : <>Je confirme la reprise avec la correspondance de l’administrateur principal déjà enregistrée sur le serveur, si cette sauvegarde possède un lot existant.</>}</span>
                     </label>
                   )}
-                  {!preview.importPlan.valid && <p className="text-xs text-red-700 dark:text-red-300">Plan d'import invalide : {preview.importPlan.issues.map((item) => item.code).join(", ")}</p>}
-                  {!preview.relationshipReport.valid && <p className="text-xs text-red-700 dark:text-red-300">Relations invalides : {preview.relationshipReport.issues.map((item) => item.code).join(", ")}</p>}
+                  {!preview.importPlan.valid && <p className="text-xs text-amber-700 dark:text-amber-300">Le plan calculé depuis la prévisualisation courante présente des conflits. Si un lot existe déjà pour cette sauvegarde, le serveur reprendra le mapping original enregistré ; sinon il refusera la préparation sans écrire de données.</p>}
+                  {!preview.relationshipReport.valid && <p className="text-xs text-amber-700 dark:text-amber-300">Certaines relations de la prévisualisation sont invalides. Une reprise utilisera le manifeste original ; un nouvel import sera refusé par le serveur.</p>}
                   {preview.accountReconciliation.errors.length > 0 && <p className="text-xs text-red-700 dark:text-red-300">Conflits de comptes : {preview.accountReconciliation.errors.join(", ")}</p>}
                   {preview.accountReconciliation.warnings.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-300">Avertissements : {preview.accountReconciliation.warnings.join(", ")}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
