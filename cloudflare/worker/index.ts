@@ -1041,6 +1041,7 @@ export default {
             env.DB,
             batchId,
             state.started_by,
+            actor.id,
             receipts,
             rollbackRecords,
             new Date().toISOString(),
