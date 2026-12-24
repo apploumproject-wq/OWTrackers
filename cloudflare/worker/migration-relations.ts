@@ -78,6 +78,21 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
     }
     value.forEach((item, index) => check(item, allowed, `${path}[${index}]`));
   };
+  const checkRecordList = (value: unknown, path: string): Obj[] => {
+    if (value === undefined) {
+      issues.push({ code: "MISSING_RELATION_LIST", path });
+      return [];
+    }
+    if (!Array.isArray(value)) {
+      issues.push({ code: "INVALID_RELATION_LIST", path });
+      return [];
+    }
+    return value.map((item, index) => {
+      if (isObj(item)) return item;
+      issues.push({ code: "INVALID_RELATION_RECORD", path: `${path}[${index}]` });
+      return null;
+    }).filter((item): item is Obj => item !== null);
+  };
 
   accounts.forEach((row, i) => {
     check(row.teamId, teamIds, `owtrackers_accounts_v2[${i}].teamId`, true);
@@ -114,10 +129,8 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
     check(row.activityId, activityIds, `owtrackers_qc_records_v2[${i}].activityId`);
     check(row.projectId, projectIds, `owtrackers_qc_records_v2[${i}].projectId`, true);
     check(row.formVersionId, formVersionIds, `owtrackers_qc_records_v2[${i}].formVersionId`, true);
-    if (Array.isArray(row.criteriaResults)) row.criteriaResults.forEach((result, j) => {
-      if (isObj(result)) check(result.criterionId, qualityCriterionIds, `owtrackers_qc_records_v2[${i}].criteriaResults[${j}].criterionId`);
-      else issues.push({ code: "INVALID_RELATION_RECORD", path: `owtrackers_qc_records_v2[${i}].criteriaResults[${j}]` });
-    });
+    checkRecordList(row.criteriaResults, `owtrackers_qc_records_v2[${i}].criteriaResults`)
+      .forEach((result, j) => check(result.criterionId, qualityCriterionIds, `owtrackers_qc_records_v2[${i}].criteriaResults[${j}].criterionId`));
   });
   rows(entries, "owtrackers_correction_requests_v2").forEach((row, i) => {
     check(row.employeeId, accountIds, `owtrackers_correction_requests_v2[${i}].employeeId`);
@@ -129,10 +142,8 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
     check(row.employeeId, accountIds, `owtrackers_leaves_v1[${i}].employeeId`);
     check(row.createdById, accountIds, `owtrackers_leaves_v1[${i}].createdById`);
     check(row.updatedById, accountIds, `owtrackers_leaves_v1[${i}].updatedById`, true);
-    if (Array.isArray(row.history)) row.history.forEach((trace, j) => {
-      if (isObj(trace)) check(trace.actorId, accountIds, `owtrackers_leaves_v1[${i}].history[${j}].actorId`);
-      else issues.push({ code: "INVALID_RELATION_RECORD", path: `owtrackers_leaves_v1[${i}].history[${j}]` });
-    });
+    checkRecordList(row.history, `owtrackers_leaves_v1[${i}].history`)
+      .forEach((trace, j) => check(trace.actorId, accountIds, `owtrackers_leaves_v1[${i}].history[${j}].actorId`));
   });
   projects.forEach((row, i) => {
     checkList(row.assignedTeamIds, teamIds, `owtrackers_projects_v1[${i}].assignedTeamIds`);
