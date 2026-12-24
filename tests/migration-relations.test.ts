@@ -33,6 +33,7 @@ const validEntries = () => ({
   owtrackers_qc_records_v2: [{
     id: "qc-1", employeeId: "employee", teamId: "team-1", companyId: "company-1",
     taskId: "task-1", activityId: "activity-1", projectId: "project-1", formVersionId: "version-1",
+    criteriaResults: [{ criterionId: "criterion-1", label: "C1", rating: "conforme" }],
   }],
   owtrackers_correction_requests_v2: [{
     id: "correction-1", employeeId: "employee", teamId: "team-1", activityId: "activity-1", reviewedBy: "admin",
@@ -92,4 +93,15 @@ test("requires the team relation on an outing request", () => {
   const report = validateMigrationRelations(entries);
   assert.equal(report.valid, false);
   assert.ok(report.issues.some((issue) => issue.path.includes("outing_requests_v2") && issue.path.endsWith(".teamId")));
+});
+
+
+test("blocks quality results that refer to missing quality criteria and planning users", () => {
+  const entries = validEntries();
+  (entries.owtrackers_qc_records_v2[0] as any).criteriaResults = [{ criterionId: "missing-criterion" }];
+  (entries.owtrackers_planning_access_users_v1 as any[])[0] = "missing-user";
+  const report = validateMigrationRelations(entries);
+  assert.equal(report.valid, false);
+  assert.ok(report.issues.some((issue) => issue.path.includes("criteriaResults") && issue.code === "UNKNOWN_RELATION"));
+  assert.ok(report.issues.some((issue) => issue.path.includes("planning_access") && issue.code === "UNKNOWN_RELATION"));
 });
