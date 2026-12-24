@@ -338,6 +338,8 @@ export function CloudflareMigrationPanel() {
                         : <>Je confirme la reprise avec la correspondance de l’administrateur principal déjà enregistrée sur le serveur.</>}</span>
                     </label>
                   )}
+                  {preview.errors?.length ? <p className="text-xs text-red-700 dark:text-red-300">Erreurs du serveur : {preview.errors.join(", ")}</p> : null}
+                  {!preview.remappingPlan.valid && <p className="text-xs text-amber-700 dark:text-amber-300">Le remappage courant présente des conflits ; une reprise utilisera le mapping original conservé sur le serveur.</p>}
                   {!preview.importPlan.valid && <p className="text-xs text-amber-700 dark:text-amber-300">Le plan calculé depuis la prévisualisation courante présente des conflits. Si un lot existe déjà pour cette sauvegarde, le serveur reprendra le mapping original enregistré ; sinon il refusera la préparation sans écrire de données.</p>}
                   {!preview.relationshipReport.valid && <p className="text-xs text-amber-700 dark:text-amber-300">Certaines relations de la prévisualisation sont invalides. Une reprise utilisera le manifeste original ; un nouvel import sera refusé par le serveur.</p>}
                   {preview.accountReconciliation.errors.length > 0 && <p className="text-xs text-red-700 dark:text-red-300">Conflits de comptes : {preview.accountReconciliation.errors.join(", ")}</p>}
