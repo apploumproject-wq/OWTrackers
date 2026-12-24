@@ -2,6 +2,7 @@ import { canAccessPlanning, resolveEffectivePermissions } from "./access-control
 import { filterBootstrapCollection, resolveAccessibleProjectIds, type BootstrapAccount, type BootstrapActor } from "./data-bootstrap";
 import { resolveDataScope, type ScopeRole, type ScopeTeam } from "./data-scope";
 import { buildAccountReconciliationPlan, type DestinationMigrationAccount, type SourceMigrationAccount } from "./migration-reconcile";
+import { remapMigrationUserIds } from "./migration-remap";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -445,6 +446,28 @@ export default {
           isPrimaryAdmin: row.is_primary_admin === 1,
         }));
         const accountReconciliation = buildAccountReconciliationPlan(sourceAccounts, destinationAccounts);
+        // Build a tentative, deterministic identity map for diagnostics only.
+        // The primary administrator candidate is included for relationship
+        // validation, but remains unconfirmed and can never enable import.
+        const sourceToTargetUserIds: Record<string, string> = {};
+        for (const item of accountReconciliation.items) {
+          if (item.status === "match_existing" && item.targetUserId) {
+            sourceToTargetUserIds[item.sourceUserId] = item.targetUserId;
+          } else if (item.status === "create_new") {
+            // New accounts retain their source ID; reconciliation has already
+            // rejected an unconfirmed destination ID collision.
+            sourceToTargetUserIds[item.sourceUserId] = item.sourceUserId;
+          } else if (item.status === "primary_admin_confirmation_required" && item.targetUserId) {
+            sourceToTargetUserIds[item.sourceUserId] = item.targetUserId;
+          }
+        }
+        const remapping = remapMigrationUserIds(backupEntries, sourceToTargetUserIds);
+        const remappingPlan = {
+          valid: remapping.valid,
+          remappedUserCount: remapping.remappedUserCount,
+          issues: remapping.issues,
+          primaryAdminMappingRequiresConfirmation: accountReconciliation.requiresPrimaryAdminConfirmation,
+        };
         const digest = await sha256(raw);
         return json({
           previewOnly: true,
@@ -452,8 +475,9 @@ export default {
           digest,
           ...report,
           valid: report.errors.length === 0,
-          readyForImport: report.errors.length === 0 && accountReconciliation.safeToPrepare,
+          readyForImport: report.errors.length === 0 && accountReconciliation.safeToPrepare && remapping.valid,
           accountReconciliation,
+          remappingPlan,
           warnings: ["SERVER_PREVIEW_ONLY", "PRIMARY_ADMIN_CONFIRMATION_REQUIRED", "NO_DATA_WRITTEN"],
         });
       }
