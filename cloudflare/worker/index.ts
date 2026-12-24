@@ -3,6 +3,7 @@ import { filterBootstrapCollection, resolveAccessibleProjectIds, type BootstrapA
 import { resolveDataScope, type ScopeRole, type ScopeTeam } from "./data-scope";
 import { buildAccountReconciliationPlan, type DestinationMigrationAccount, type SourceMigrationAccount } from "./migration-reconcile";
 import { remapMigrationUserIds } from "./migration-remap";
+import { validateMigrationRelations } from "./migration-relations";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -462,6 +463,7 @@ export default {
           }
         }
         const remapping = remapMigrationUserIds(backupEntries, sourceToTargetUserIds);
+        const relationshipReport = validateMigrationRelations(remapping.entries);
         const remappingPlan = {
           valid: remapping.valid,
           remappedUserCount: remapping.remappedUserCount,
@@ -475,7 +477,7 @@ export default {
           digest,
           ...report,
           valid: report.errors.length === 0,
-          readyForImport: report.errors.length === 0 && accountReconciliation.safeToPrepare && remapping.valid,
+          readyForImport: report.errors.length === 0 && accountReconciliation.safeToPrepare && remapping.valid && relationshipReport.valid,
           accountReconciliation,
           remappingPlan,
           warnings: ["SERVER_PREVIEW_ONLY", "PRIMARY_ADMIN_CONFIRMATION_REQUIRED", "NO_DATA_WRITTEN"],
