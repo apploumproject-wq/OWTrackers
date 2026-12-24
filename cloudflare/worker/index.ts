@@ -4200,6 +4200,198 @@ export default {
         return json(responseBody);
       }
 
+      if (request.method === "POST" && path === "/api/planning/manual-row") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        const accessRow = await env.DB.prepare(
+          "SELECT enabled FROM planning_access WHERE user_id = ?"
+        ).bind(actor.id).first<{ enabled: number }>();
+        if (!canAccessPlanning(actor.role as "admin" | "manager" | "supervisor" | "employee", accessRow?.enabled)) {
+          return json({ error: "forbidden" }, 403);
+        }
+        const dateYmd = body.dateYmd;
+        const slotIndex = body.slotIndex;
+        const validYmd = (value: unknown): value is string => {
+          if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+          const date = new Date(value + "T00:00:00.000Z");
+          return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+        };
+        const validTime = (value: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+        if (!validYmd(dateYmd) || !Number.isSafeInteger(slotIndex) || Number(slotIndex) < 0 || Number(slotIndex) > 500) {
+          return json({ error: "invalid_planning_row" }, 400);
+        }
+        const fields = ["matricule", "employeeName", "startTime", "endTime", "motif", "remplacant"] as const;
+        const values: Record<string, string> = {};
+        for (const field of fields) {
+          const value = body[field] === undefined || body[field] === null ? "" : body[field];
+          if (typeof value !== "string" || value.length > (field === "motif" ? 1000 : 200)) {
+            return json({ error: "invalid_planning_row" }, 400);
+          }
+          values[field] = value.trim();
+        }
+        if ((values.startTime && !validTime(values.startTime)) ||
+            (values.endTime && !validTime(values.endTime)) ||
+            (values.startTime && values.endTime && values.endTime <= values.startTime)) {
+          return json({ error: "invalid_planning_time" }, 400);
+        }
+        const weekInput = validYmd(body.weekStartYmd) ? body.weekStartYmd : dateYmd;
+        const weekDate = new Date(weekInput + "T00:00:00.000Z");
+        const mondayOffset = (weekDate.getUTCDay() + 6) % 7;
+        weekDate.setUTCDate(weekDate.getUTCDate() - mondayOffset);
+        const weekStartYmd = weekDate.toISOString().slice(0, 10);
+        const isEmpty = fields.every((field) => !values[field]);
+        const requestDigest = await digestDataMutationRequest([{
+          dateYmd, slotIndex, weekStartYmd, ...values,
+        }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const existingRows = await env.DB.prepare(
+          "SELECT record_id, payload, updated_at FROM app_records WHERE collection = 'planning_manual_rows' AND owner_user_id IS NULL AND json_extract(payload, '$.dateYmd') = ? AND json_extract(payload, '$.slotIndex') = ?"
+        ).bind(dateYmd, slotIndex).all<{ record_id: string; payload: string; updated_at: string }>();
+        if ((existingRows.results ?? []).length > 1) return json({ error: "duplicate_planning_row" }, 500);
+        const existingRow = existingRows.results?.[0] ?? null;
+        let existingPayload: Record<string, unknown> | null = null;
+        if (existingRow) {
+          try {
+            existingPayload = JSON.parse(existingRow.payload) as Record<string, unknown>;
+          } catch {
+            return json({ error: "invalid_planning_row_data" }, 500);
+          }
+        }
+        const previousActorUpdatedAt = Date.parse(actor.updated_at);
+        const previousRowUpdatedAt = existingRow ? Date.parse(existingRow.updated_at) : 0;
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousActorUpdatedAt) ? previousActorUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousRowUpdatedAt) ? previousRowUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const rowId = existingRow?.record_id ?? "plm_" + hex(crypto.getRandomValues(new Uint8Array(16)));
+        const nextRow = isEmpty ? null : {
+          id: rowId,
+          weekStartYmd,
+          dateYmd,
+          slotIndex: Number(slotIndex),
+          ...values,
+          updatedAt: now,
+          updatedByName: actor.full_name,
+          updatedById: actor.id,
+        };
+        const responseBody = { row: nextRow, deleted: isEmpty && Boolean(existingRow) };
+        const statements: D1Statement[] = [];
+        if (existingRow && isEmpty) {
+          statements.push(env.DB.prepare(
+            "DELETE FROM app_records WHERE collection = 'planning_manual_rows' AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(existingRow.record_id, existingRow.updated_at));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+        } else if (existingRow && nextRow) {
+          statements.push(env.DB.prepare(
+            "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'planning_manual_rows' AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(nextRow), now, actor.id, existingRow.record_id, existingRow.updated_at));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+        } else if (!existingRow && nextRow) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'planning_manual_rows', ?, NULL, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(rowId, JSON.stringify(nextRow), now, now, actor.id));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+        }
+        if (nextRow || existingRow) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'planning.manual_row', 'planning_manual_row', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, rowId,
+            existingPayload ? JSON.stringify(existingPayload) : null,
+            nextRow ? JSON.stringify(nextRow) : null,
+            isEmpty ? "Suppression d'une ligne manuelle" : "Modification d'une ligne manuelle", now));
+        }
+        statements.push(env.DB.prepare(
+          "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+        ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now));
+        statements.push(env.DB.prepare(`
+          INSERT INTO users (
+            id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          )
+          SELECT id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+        `).bind());
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("PLANNING_MANUAL_ROW_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "planning_row_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
       // Read-only, role-filtered bootstrap. Collection names are fixed here;
       // callers cannot choose arbitrary D1 collections or bypass row filtering.
       if (request.method === "GET" && path === "/api/data/bootstrap") {
