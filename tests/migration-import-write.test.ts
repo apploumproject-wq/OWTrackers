@@ -122,3 +122,23 @@ test("rejects business rows whose stored owner differs from their payload", () =
     /INVALID_APP_RECORD_OWNER/,
   );
 });
+
+test("accepts a correctly formatted PBKDF2 account hash", () => {
+  const { db, captured } = fakeDb();
+  const pbkdf2Hash = "pbkdf2$310000$" + "A".repeat(22) + "==$" + "B".repeat(43) + "=";
+  const chunk: MigrationImportChunk = {
+    chunkKey: "users:users:0", target: "users", collection: "users", chunkIndex: 0,
+    records: [{
+      recordId: "employee-2", ownerUserId: null,
+      payload: {
+        id: "employee-2", username: "employee.two", username_normalized: "employee.two",
+        matricule: null, matricule_normalized: null, email: "two@example.test",
+        email_normalized: "two@example.test", full_name: "Employee Two",
+        role: "employee", account_status: "actif", is_primary_admin: 0,
+        password_hash: pbkdf2Hash, profile_json: "{}",
+      },
+    }],
+  };
+  buildImportChunkStatements(db, "batch-1", chunk, digest, "admin-1", "2026-01-01T00:00:00.000Z");
+  assert.equal(captured[0].values.includes(pbkdf2Hash), true);
+});
