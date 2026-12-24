@@ -135,11 +135,23 @@ export function buildAccountReconciliationPlan(
     }
 
     const candidates = new Set<string>();
+    const crossFieldCollisions = new Set<string>();
     for (const [field, value] of Object.entries(ids)) {
       if (!value) continue;
       for (const target of destinationAccounts) {
-        if (normalize(target[field as keyof typeof ids]) === value) candidates.add(target.id);
+        const targetIds = identifiers(target);
+        if (normalize(target[field as keyof typeof ids]) === value) {
+          candidates.add(target.id);
+        } else if (Object.entries(targetIds).some(([targetField, targetValue]) =>
+          targetField !== field && targetValue === value)) {
+          crossFieldCollisions.add(target.id);
+        }
       }
+    }
+    if (crossFieldCollisions.size > 0) {
+      items.push({ sourceUserId: source.id, status: "conflict", reason: "IDENTIFIER_COLLIDES_WITH_DIFFERENT_DESTINATION_FIELD", passwordStrategy: "reset_required" });
+      errors.push("ACCOUNT_CROSS_FIELD_IDENTIFIER_COLLISION:" + source.id);
+      continue;
     }
     const byIdentifier = candidates.size === 1 ? destinationById.get([...candidates][0]) : undefined;
     const byId = destinationById.get(source.id);
