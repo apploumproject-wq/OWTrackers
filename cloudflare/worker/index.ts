@@ -3,6 +3,7 @@ import { filterBootstrapCollection, resolveAccessibleProjectIds, type BootstrapA
 import { resolveDataScope, type ScopeRole, type ScopeTeam } from "./data-scope";
 import { buildAccountReconciliationPlan, type DestinationMigrationAccount, type SourceMigrationAccount } from "./migration-reconcile";
 import { remapMigrationUserIds } from "./migration-remap";
+import { buildMigrationImportPlan } from "./migration-import-plan";
 import { validateMigrationRelations } from "./migration-relations";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
@@ -486,11 +487,27 @@ export default {
         }
         const remapping = remapMigrationUserIds(backupEntries, sourceToTargetUserIds);
         const relationshipReport = validateMigrationRelations(remapping.entries);
+        const newUserTargetIds = new Set(
+          accountReconciliation.items
+            .filter((item) => item.status === "create_new")
+            .map((item) => item.sourceUserId),
+        );
+        const importPlan = buildMigrationImportPlan(
+          backupEntries,
+          sourceToTargetUserIds,
+          newUserTargetIds,
+        );
         const remappingPlan = {
           valid: remapping.valid,
           remappedUserCount: remapping.remappedUserCount,
           issues: remapping.issues,
           primaryAdminMappingRequiresConfirmation: accountReconciliation.requiresPrimaryAdminConfirmation,
+        };
+        const importPlanReport = {
+          valid: importPlan.valid,
+          totalRecordCount: importPlan.totalRecordCount,
+          countsByCollection: importPlan.countsByCollection,
+          issues: importPlan.issues,
         };
         const digest = await sha256(raw);
         return json({
@@ -499,10 +516,12 @@ export default {
           digest,
           ...report,
           valid: report.errors.length === 0,
-          readyForImport: report.errors.length === 0 && accountReconciliation.safeToPrepare && remapping.valid && relationshipReport.valid,
+          readyForImport: report.errors.length === 0 && accountReconciliation.safeToPrepare &&
+            remapping.valid && relationshipReport.valid && importPlan.valid,
           accountReconciliation,
           remappingPlan,
           relationshipReport,
+          importPlan: importPlanReport,
           warnings: ["SERVER_PREVIEW_ONLY", "PRIMARY_ADMIN_CONFIRMATION_REQUIRED", "NO_DATA_WRITTEN"],
         });
       }
