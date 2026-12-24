@@ -5,6 +5,7 @@ export interface ScopeActor {
   role: ScopeRole;
   teamId?: string | null;
   supervisorId?: string | null;
+  accountStatus?: string;
 }
 
 export interface ScopeAccount {
@@ -37,6 +38,10 @@ export function resolveDataScope(
   accounts: readonly ScopeAccount[],
   teams: readonly ScopeTeam[],
 ): ResolvedDataScope {
+  if (actor.accountStatus !== undefined && actor.accountStatus !== "actif") {
+    return { unrestricted: false, userIds: new Set(), teamIds: new Set(), allowTeamRecords: false };
+  }
+
   if (actor.role === "admin" || actor.role === "manager") {
     return {
       unrestricted: true,
@@ -55,7 +60,7 @@ export function resolveDataScope(
     };
   }
 
-  const supervisedTeams = teams.filter((team) => team.supervisorId === actor.id || team.id === actor.teamId);
+  const supervisedTeams = teams.filter((team) => team.supervisorId === actor.id);
   const teamIds = new Set(supervisedTeams.map((team) => team.id));
   const userIds = new Set<string>([actor.id]);
 
