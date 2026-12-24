@@ -205,7 +205,7 @@ export function filterBootstrapCollection(
     // Aggregate planning counts and administration/security data are not
     // exposed to non-admin users through the generic bootstrap.
     case "planning_day_counts":
-      return actor.role === "admin" ? rows : [];
+      return actor.planningAllowed ? rows : [];
 
     case "audit_logs":
     case "legacy_audit_logs":
