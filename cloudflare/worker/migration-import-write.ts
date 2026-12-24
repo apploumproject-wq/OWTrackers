@@ -130,7 +130,11 @@ function validateAppRecord(collection: string, record: MigrationImportChunk["rec
     return;
   }
 
-  if (payload.id !== record.recordId) throw new Error("INVALID_APP_RECORD_ID");
+  if (collection === "schedules") {
+    if (payload.userId !== record.recordId) throw new Error("INVALID_APP_RECORD_ID");
+  } else if (payload.id !== record.recordId) {
+    throw new Error("INVALID_APP_RECORD_ID");
+  }
 
   let expectedOwner: unknown = null;
   if (["schedules", "outing_requests", "activities"].includes(collection)) expectedOwner = payload.userId;
