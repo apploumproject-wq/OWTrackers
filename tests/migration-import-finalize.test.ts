@@ -36,7 +36,7 @@ function fakeDb(options: {
         bind(...args: unknown[]) { values = args; statements.push({ sql, values }); return statement; },
         async first<T>() {
           if (sql.includes("LEFT JOIN migration_import_state")) {
-            return { status: state.status, manifest_json: state.manifestJson } as T;
+            return { status: state.status, source_digest: digest, manifest_json: state.manifestJson } as T;
           }
           if (sql.includes("SELECT status FROM migration_batches")) return { status: state.status } as T;
           return null;
