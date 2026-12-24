@@ -55,7 +55,7 @@ export function resolveDataScope(
     };
   }
 
-  const supervisedTeams = teams.filter((team) => team.supervisorId === actor.id);
+  const supervisedTeams = teams.filter((team) => team.supervisorId === actor.id || team.id === actor.teamId);
   const teamIds = new Set(supervisedTeams.map((team) => team.id));
   const userIds = new Set<string>([actor.id]);
 
