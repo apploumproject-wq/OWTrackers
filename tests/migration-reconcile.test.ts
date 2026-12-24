@@ -18,7 +18,8 @@ const sourceAdmin: SourceMigrationAccount = {
 
 test("primary administrator is mapped only as a confirmation candidate and keeps destination credentials", () => {
   const plan = buildAccountReconciliationPlan([sourceAdmin], destination);
-  assert.equal(plan.safeToPrepare, true);
+  assert.equal(plan.safeToPrepare, false);
+  assert.equal(plan.requiresPrimaryAdminConfirmation, true);
   assert.equal(plan.primaryAdminTargetId, "cloud-admin");
   assert.equal(plan.items[0].status, "primary_admin_confirmation_required");
   assert.equal(plan.items[0].passwordStrategy, "preserve_destination");
