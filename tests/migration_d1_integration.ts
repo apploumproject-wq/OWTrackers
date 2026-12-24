@@ -473,20 +473,32 @@ async function main() {
   assert.equal(createdSchedule.employeeName, "Schedule Employee");
   assert.equal(createdSchedule.isCustom, true);
 
-  const updatedEmployee = await api("/api/users/update", "POST", {
+  const updateEmployeeBody = {
+    operationId: "operation-update-schedule-employee-001",
     userId: createdEmployeeId,
     matricule: "SCHEDULE-EMP-001",
     fullName: "Schedule Employee",
     role: "employee",
     accountStatus: "actif",
     profile: { plannedStart: "09:00" },
-  }, cookie);
+  };
+  const updatedEmployee = await api("/api/users/update", "POST", updateEmployeeBody, cookie);
   assert.equal(updatedEmployee.response.status, 200, JSON.stringify(updatedEmployee.data));
+  const replayedEmployeeUpdate = await api("/api/users/update", "POST", updateEmployeeBody, cookie);
+  assert.equal(replayedEmployeeUpdate.response.status, 200, JSON.stringify(replayedEmployeeUpdate.data));
+  assert.equal(replayedEmployeeUpdate.data.replayed, true);
+  const conflictingEmployeeUpdate = await api("/api/users/update", "POST", {
+    ...updateEmployeeBody,
+    profile: { plannedStart: "10:00" },
+  }, cookie);
+  assert.equal(conflictingEmployeeUpdate.response.status, 409);
+  assert.equal(conflictingEmployeeUpdate.data.error, "operation_id_conflict");
   const updatedScheduleBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
   const updatedSchedule = updatedScheduleBootstrap.data.data.schedules.find((item: any) => item.userId === createdEmployeeId);
   assert.equal(updatedSchedule.plannedStart, "09:00");
 
   const promotedEmployee = await api("/api/users/update", "POST", {
+    operationId: "operation-promote-schedule-employee-001",
     userId: createdEmployeeId,
     matricule: "SCHEDULE-EMP-001",
     fullName: "Schedule Employee",
