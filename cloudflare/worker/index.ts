@@ -309,10 +309,16 @@ function validateMigrationEnvelope(value: unknown): { keyCount: number; recordCo
         errors.push("INVALID_RECORD:" + key + ":" + index);
         return;
       }
-      const id = (item as Record<string, unknown>).id;
-      if (typeof id !== "string" || !id.trim()) errors.push("MISSING_ID:" + key + ":" + index);
-      else if (ids.has(id)) errors.push("DUPLICATE_ID:" + key + ":" + id);
-      else ids.add(id);
+      const record = item as Record<string, unknown>;
+      // Local schedule rows have no id field; userId is their stable key.
+      const id = key === "owtrackers_schedules_v2" ? record.userId : record.id;
+      if (typeof id !== "string" || !id.trim()) {
+        errors.push((key === "owtrackers_schedules_v2" ? "MISSING_SCHEDULE_USER_ID:" : "MISSING_ID:") + key + ":" + index);
+      } else if (ids.has(id)) {
+        errors.push("DUPLICATE_ID:" + key + ":" + id);
+      } else {
+        ids.add(id);
+      }
     });
   }
   const recordCount = Object.values(entries).reduce<number>((sum, item) => sum + migrationRecordCount(item), 0);
