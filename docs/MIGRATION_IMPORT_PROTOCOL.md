@@ -40,7 +40,7 @@ La protection SQL est complétée par une acquisition atomique du verrou : la pr
 - migration_import_state conserve le manifeste attendu, le mapping des identifiants et la paire d'administrateur confirmée.
 - migration_import_chunks conserve un reçu durable par lot : clé, empreinte, nombre de lignes et date d'import.
 
-Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'authentification administrateur, l'origine, les limites de taille, les digests, le manifeste et les collisions à chaque étape. Le bootstrap bloque désormais les lectures pendant un import `running` ou `failed`, afin qu'aucun client ne voie un état partiel.
+Le schéma ne stocke pas le contenu des lots. Les routes vérifient l'authentification administrateur, l'origine, les limites de taille, les digests, le manifeste et les collisions à chaque étape. Le bootstrap bloque les lectures pendant un import `running` ou `failed`, afin qu'aucun client ne voie un état partiel.
 
 ## Collections et cas spéciaux
 
@@ -52,16 +52,17 @@ Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'aut
 
 ## Ce qui reste à faire avant l'import réel
 
-- `cloudflare/worker/migration-import-plan.ts` fournit maintenant un premier convertisseur pur : il remappe les identités, sépare les comptes à créer des comptes existants, convertit les clés métier autorisées et construit des lots déterministes. Il n'effectue aucune écriture et conserve les hashes uniquement dans les objets internes destinés à l'insertion D1.
-- `cloudflare/worker/migration-import-manifest.ts` construit un manifeste déterministe contenant uniquement les clés de lots, les cibles, les IDs, les nombres et les empreintes SHA-256. Les contenus métier et les hashes de mots de passe ne sont pas stockés dans le manifeste ; chaque lot renvoyé peut être comparé à son empreinte avant écriture.
-- `cloudflare/worker/migration-import-acquire.ts` réserve le lot `running` et enregistre son manifeste/mapping dans un seul `D1Database.batch()`. La création est conditionnée à l'absence d'un autre lot `running`/`failed`, et le même digest retrouve le lot existant. Un lot `rolled_back` libère bien le digest pour une nouvelle tentative. Ce helper n'est pas encore exposé par une route HTTP.
-- `cloudflare/worker/migration-import-write.ts` prépare les requêtes SQL d'un lot avec des `INSERT` stricts (aucun `UPDATE`, `REPLACE`, `UPSERT` ou `OR IGNORE`). Le reçu d'idempotence est la dernière requête du même `D1Database.batch()`, de sorte qu'une erreur d'insertion ne doit pas accuser réception du lot. Les collisions restent des erreurs, et le module refuse les cibles/collections non autorisées.
-- Compléter et tester ce plan de conversion avec les vraies sauvegardes de référence, puis le brancher aux routes d'import.
-- Ajouter des tests de routes pour l'état, la réception de chunks et la finalisation ; les tests de préparation, d'acquisition et de finalisation atomique sont déjà présents.
-- Ajouter des tests d'intégration D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte, une finalisation incomplète et un rollback refusé après modification d'une ligne. Les tests unitaires actuels ne remplacent pas encore ces essais sur D1 réel.
+- `cloudflare/worker/migration-import-plan.ts` fournit un convertisseur pur : il remappe les identités, sépare les comptes à créer des comptes existants, convertit les clés métier autorisées et construit des lots déterministes. Il n'effectue aucune écriture et conserve les hashes uniquement dans les objets internes destinés à l'insertion D1.
+- `cloudflare/worker/migration-import-manifest.ts` construit un manifeste déterministe contenant uniquement les clés de lots, les cibles, les IDs, les nombres et les empreintes SHA-256. Les contenus métier et les hashes de mots de passe ne sont pas stockés dans le manifeste.
+- `/api/migration/prepare` acquiert atomiquement le verrou et conserve le manifeste/mapping. `/api/migration/state` expose la progression sans les contenus. `/api/migration/chunk` vérifie chaque lot et son reçu idempotent avant de l'écrire.
+- `/api/migration/finalize` vérifie les reçus de tous les lots et effectue la transition vers `completed` dans une instruction SQL conditionnelle atomique.
+- `/api/migration/rollback` reconstruit le plan depuis le même fichier, compare les reçus et les lignes importées, refuse les références survivantes vers les nouveaux comptes et regroupe les suppressions exactes, l'audit et le statut `rolled_back` dans un seul `D1Database.batch()`.
+- Compléter et tester le convertisseur avec les vraies sauvegardes de référence, y compris les collections globales et les cas limites de relations.
+- Ajouter des tests d'intégration sur D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte, une finalisation incomplète et un rollback refusé après modification d'une ligne. Les tests actuels sont unitaires/mockés et ne remplacent pas encore ces essais sur D1 réel.
 - Vérifier le schéma et le bootstrap sur une base D1 de test.
-- Construire l'interface d'import avec confirmation explicite, progression et reprise.
-- Ne connecter l'authentification React ni les écritures métier qu'après ces validations.
+- Ajouter le test HTTP de finalisation et renforcer les tests HTTP de rollback avec une base D1 de test.
+- Construire l'interface d'import avec connexion administrateur Cloudflare, confirmation explicite, progression, reprise et retour arrière confirmé.
+- Ne connecter l'authentification React ni les écritures métier qu'après ces validations. `App.tsx` utilise encore le stockage local ; le service de migration n'est pas encore appelé par l'interface.
 
 Aucun import réel, déploiement Cloudflare ou changement de données n'est effectué par cette préparation.
 
