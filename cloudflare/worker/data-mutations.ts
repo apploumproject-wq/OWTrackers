@@ -82,7 +82,7 @@ function validStringArray(value: unknown, maxItems = 500): value is string[] {
     new Set(value).size === value.length;
 }
 
-const FORM_FIELD_TYPES = new Set(["text", "textarea", "number", "email", "date", "time", "select", "radio", "checkbox"]);
+const FORM_FIELD_TYPES = new Set(["short_text", "long_text", "number", "email", "date", "time", "select", "radio", "checkbox"]);
 
 function validFormFields(value: unknown): boolean {
   if (!Array.isArray(value) || value.length > 100) return false;
@@ -168,7 +168,7 @@ function validateCollectionPayload(
             (payload.companies !== undefined && !validProjectCatalog(payload.companies)) ||
             (payload.tasks !== undefined && !validProjectCatalog(payload.tasks))) return false;
         const versionIds = new Set<string>();
-        return payload.formVersions.every((version) => {
+        const versionsValid = payload.formVersions.every((version) => {
           if (!isObject(version) || !isText(version.id, 128) || versionIds.has(version.id) ||
               version.projectId !== recordId || !Number.isSafeInteger(version.versionNumber) ||
               (version.versionNumber as number) < 1 || !validFormFields(version.fields) ||
@@ -177,6 +177,9 @@ function validateCollectionPayload(
           versionIds.add(version.id);
           return true;
         });
+        return versionsValid && payload.formVersions.some((version) =>
+          isObject(version) && version.id === payload.currentFormVersionId &&
+          version.versionNumber === payload.currentFormVersionNumber);
       }
       default:
         return false;
