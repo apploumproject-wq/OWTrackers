@@ -98,7 +98,7 @@ test("rejects unsupported targets, empty chunks and malformed digests", () => {
   const { db } = fakeDb();
   assert.throws(() => buildImportChunkStatements(db, "batch-1", { ...base, records: [] }, digest, "admin-1", "2026-01-01T00:00:00.000Z"), /INVALID_CHUNK_SIZE/);
   assert.throws(() => buildImportChunkStatements(db, "batch-1", base, "bad", "admin-1", "2026-01-01T00:00:00.000Z"), /INVALID_CHUNK_DIGEST/);
-  assert.throws(() => buildImportChunkStatements(db, "batch-1", { ...base, target: "users" }, digest, "admin-1", "2026-01-01T00:00:00.000Z"), /UNSUPPORTED_IMPORT_TARGET/);
+  assert.throws(() => buildImportChunkStatements(db, "batch-1", { ...base, target: "unsupported", chunkKey: "unsupported:companies:0" }, digest, "admin-1", "2026-01-01T00:00:00.000Z"), /UNSUPPORTED_IMPORT_TARGET/);
 });
 
 test("rejects malformed imported account hashes and inconsistent normalized identifiers", () => {
