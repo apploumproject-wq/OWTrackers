@@ -60,7 +60,7 @@ Le schéma ne stocke pas le contenu des lots. Les routes vérifient l'authentifi
 - Compléter et tester le convertisseur avec les vraies sauvegardes de référence, y compris les collections globales et les cas limites de relations.
 - Ajouter des tests d'intégration sur D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte, une finalisation incomplète et un rollback refusé après modification d'une ligne. Les tests actuels sont unitaires/mockés et ne remplacent pas encore ces essais sur D1 réel.
 - Vérifier le schéma et le bootstrap sur une base D1 de test.
-- Ajouter le test HTTP de finalisation et renforcer les tests HTTP de rollback avec une base D1 de test.
+- Renforcer le test HTTP de rollback avec une base D1 de test afin de vérifier le refus atomique lorsque des lignes ont changé depuis l'import.
 - Construire l'interface d'import avec connexion administrateur Cloudflare, confirmation explicite, progression, reprise et retour arrière confirmé.
 - Ne connecter l'authentification React ni les écritures métier qu'après ces validations. `App.tsx` utilise encore le stockage local ; le service de migration n'est pas encore appelé par l'interface.
 
