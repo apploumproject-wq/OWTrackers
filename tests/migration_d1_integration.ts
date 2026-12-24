@@ -450,7 +450,11 @@ async function main() {
         currentFormVersionId: "form-assignment-1", currentFormVersionNumber: 1,
         formVersions: [{
           id: "form-assignment-1", projectId: "project-assignment-1", versionNumber: 1,
-          fields: [], publishedAt: "2026-12-24T12:00:00.000Z",
+          fields: [{
+            id: "field-assignment-1", label: "Référence dossier", type: "text",
+            required: true, active: true, order: 1, options: [],
+          }],
+          publishedAt: "2026-12-24T12:00:00.000Z",
           publishedById: adminId, publishedByName: "Admin",
         }],
         createdAt: "2026-12-24T12:00:00.000Z", createdByName: "Admin",
@@ -691,6 +695,33 @@ async function main() {
   assert.equal(managerExcelImport.response.status, 200, JSON.stringify(managerExcelImport.data));
   assert.equal(managerExcelImport.data.createdCount, 0);
   assert.equal(managerExcelImport.data.rejectedCount, 1);
+
+  const importedEmployeeLogin = await api("/api/auth/login", "POST", {
+    identifier: "IMPORT-001",
+    password: "2026-OWT-IMPORT-001",
+  });
+  assert.equal(importedEmployeeLogin.response.status, 200, JSON.stringify(importedEmployeeLogin.data));
+  const importedEmployeeCookieHeader = importedEmployeeLogin.response.headers.get("set-cookie");
+  assert.ok(importedEmployeeCookieHeader);
+  const importedEmployeeCookie = importedEmployeeCookieHeader.split(";")[0];
+  const startTreatmentBody = {
+    operationId: "operation-imported-employee-start-treatment-001",
+    projectId: "project-assignment-1",
+  };
+  const startedTreatment = await api("/api/shift/start-treatment", "POST", startTreatmentBody, importedEmployeeCookie);
+  assert.equal(startedTreatment.response.status, 200, JSON.stringify(startedTreatment.data));
+  assert.equal(startedTreatment.data.shiftState.serviceStatus, "in_treatment");
+  assert.equal(startedTreatment.data.shiftState.activeTimer.projectId, "project-assignment-1");
+  assert.equal(startedTreatment.data.shiftState.activeTimer.formFieldsSnapshot.length, 1);
+  const startedTreatmentReplay = await api("/api/shift/start-treatment", "POST", startTreatmentBody, importedEmployeeCookie);
+  assert.equal(startedTreatmentReplay.response.status, 200, JSON.stringify(startedTreatmentReplay.data));
+  assert.equal(startedTreatmentReplay.data.replayed, true);
+  const absentWhileTimerActive = await api("/api/shift/transition", "POST", {
+    operationId: "operation-imported-employee-absent-while-active-001",
+    status: "absent",
+  }, importedEmployeeCookie);
+  assert.equal(absentWhileTimerActive.response.status, 409);
+  assert.equal(absentWhileTimerActive.data.error, "ACTIVE_TIMER_MUST_COMPLETE_FIRST");
 
   console.log("Local D1 migration integration checks passed.");
 }
