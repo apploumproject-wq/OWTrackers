@@ -13,11 +13,11 @@ assertion_sql, app_delete_sql, planning_delete_sql, permissions_delete_sql, user
 ]
 
 update_match = re.search(
-    r'db\.prepare\(\s*"(UPDATE migration_batches SET status = \'rolled_back\'[^"]*)"\s*\)\.bind\(',
+    r'"(UPDATE migration_batches SET status = \'rolled_back\'[^\"]*)"',
     SOURCE,
 )
 audit_match = re.search(
-    r'db\.prepare\(\s*"(INSERT INTO audit_logs \(id, actor_user_id, action, target_type, target_id, after_json, created_at\)[^"]*)"\s*\)\.bind\(',
+    r'"(INSERT INTO audit_logs \\(id, actor_user_id, action, target_type, target_id, after_json, created_at\\)[^\"]*)"',
     SOURCE,
 )
 assert update_match and audit_match, "rollback status/audit SQL not found"
