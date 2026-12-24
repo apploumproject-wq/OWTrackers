@@ -14,6 +14,10 @@ Rendre OWTrackers accessible depuis plusieurs ordinateurs et lieux avec une base
 - L'authentification et la vérification des mots de passe sont actuellement effectuées dans le navigateur. Le format de hash actuel est un SHA-256 salé, et ne doit pas être conservé comme mécanisme de production.
 - `src/core/types.ts` indique déjà une cible backend sécurisé.
 
+## Conception de l'API de données
+
+Le mapping des clés locales vers les collections D1, les règles de périmètre par rôle, le contrat API envisagé et les garde-fous de synchronisation sont documentés dans [docs/DATA_API_DESIGN.md](./DATA_API_DESIGN.md). Cette conception est préparatoire : aucune route de données métier n'est encore activée et aucune donnée locale n'est importée.
+
 ## Architecture cible
 
 - **Cloudflare Pages** : distribution du frontend React/Vite.
