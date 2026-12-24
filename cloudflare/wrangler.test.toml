@@ -2,6 +2,7 @@ name = "owtrackers-api-test"
 main = "worker/index.ts"
 compatibility_date = "2026-12-23"
 
+# Local CI-only configuration. Never use this setup secret in a deployed environment.
 [vars]
 APP_ORIGIN = "http://127.0.0.1:8787"
 SETUP_SECRET = "local-ci-only-setup-secret"
