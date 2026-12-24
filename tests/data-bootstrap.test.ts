@@ -131,3 +131,26 @@ test("manager retains the current company-wide project and quality perimeter", (
   assert.equal(filterBootstrapCollection("projects", [{ id: "p1" }], manager).length, 1);
   assert.equal(filterBootstrapCollection("quality_records", [{ id: "q1" }], manager).length, 1);
 });
+
+
+test("supervisor project scope ignores a stale profile team and mismatched employee links", () => {
+  const mismatchedAccounts = [
+    { id: "sup-a", role: "supervisor" as const, accountStatus: "actif", teamId: "team-b", supervisorId: "sup-a" },
+    { id: "emp-a", role: "employee" as const, accountStatus: "actif", teamId: "team-a", supervisorId: "sup-a" },
+    { id: "emp-cross-team", role: "employee" as const, accountStatus: "actif", teamId: "team-b", supervisorId: "sup-a" },
+  ];
+  const projectIds = resolveAccessibleProjectIds(
+    { id: "sup-a", role: "supervisor", teamId: "team-b" },
+    [
+      { id: "project-a", active: true, assignedTeamIds: ["team-a"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+      { id: "project-b", active: true, assignedTeamIds: ["team-b"], addedEmployeeIds: [], excludedEmployeeIds: [] },
+      { id: "project-c", active: true, assignedTeamIds: [], addedEmployeeIds: ["emp-cross-team"], excludedEmployeeIds: [] },
+    ],
+    mismatchedAccounts,
+    [
+      { id: "team-a", supervisorId: "sup-a" },
+      { id: "team-b", supervisorId: "sup-b" },
+    ],
+  );
+  assert.deepEqual([...projectIds], ["project-a"]);
+});
