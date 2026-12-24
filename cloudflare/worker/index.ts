@@ -1042,12 +1042,15 @@ export default {
         return json({ batchId, ...result });
       }
 
-      // User administration is server-side and restricted to administrators.
+      // User listing is admin-only; managers may create employee/supervisor accounts.
       // Password hashes are never included in user API responses.
       if (path === "/api/users") {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
-        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (request.method === "GET" && actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (request.method === "POST" && actor.role !== "admin" && actor.role !== "manager") {
+          return json({ error: "forbidden" }, 403);
+        }
         if (request.method === "POST" && await hasBlockingMigration(env.DB)) {
           return json({ error: "migration_in_progress" }, 503);
         }
