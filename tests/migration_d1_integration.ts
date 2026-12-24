@@ -471,6 +471,43 @@ async function main() {
   assert.equal(invalidTeamEmployee.response.status, 400);
   assert.equal(invalidTeamEmployee.data.error, "invalid_team");
 
+  const createdManager = await api("/api/users", "POST", {
+    username: "teammanager",
+    matricule: "MANAGER-001",
+    fullName: "Team Manager",
+    role: "manager",
+    password: "Team-Manager-Password-2026!",
+  }, cookie);
+  assert.equal(createdManager.response.status, 201, JSON.stringify(createdManager.data));
+
+  const managerLogin = await api("/api/auth/login", "POST", {
+    identifier: "teammanager",
+    password: "Team-Manager-Password-2026!",
+  });
+  assert.equal(managerLogin.response.status, 200, JSON.stringify(managerLogin.data));
+  const managerCookieHeader = managerLogin.response.headers.get("set-cookie");
+  assert.ok(managerCookieHeader, "manager login must issue a session cookie");
+  const managerCookie = managerCookieHeader.split(";")[0];
+
+  const managerCreatedEmployee = await api("/api/users", "POST", {
+    matricule: "MANAGER-EMP-001",
+    fullName: "Manager Created Employee",
+    role: "employee",
+    password: "Manager-Created-Employee-2026!",
+    profile: { teamId: "", plannedStart: "08:00", plannedEnd: "17:00" },
+  }, managerCookie);
+  assert.equal(managerCreatedEmployee.response.status, 201, JSON.stringify(managerCreatedEmployee.data));
+
+  const managerCannotCreateManager = await api("/api/users", "POST", {
+    matricule: "MANAGER-002",
+    fullName: "Second Manager",
+    role: "manager",
+    password: "Second-Manager-Password-2026!",
+  }, managerCookie);
+  assert.equal(managerCannotCreateManager.response.status, 403);
+  const managerCannotListAllUsers = await api("/api/users", "GET", undefined, managerCookie);
+  assert.equal(managerCannotListAllUsers.response.status, 403);
+
   console.log("Local D1 migration integration checks passed.");
 }
 
