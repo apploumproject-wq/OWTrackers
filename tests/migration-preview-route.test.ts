@@ -90,5 +90,5 @@ test("server migration preview reports account matches without writing or replac
   assert.equal(body.accountReconciliation.items[1].passwordStrategy, "preserve_destination");
   assert.equal(body.remappingPlan.valid, true, JSON.stringify(body.remappingPlan.issues));
   assert.equal(body.remappingPlan.remappedUserCount, 2);
-  assert.equal(body.remappingPlan.primaryAdminMappingRequiresConfirmation, true);
+  assert.equal(body.remappingPlan.primaryAdminMappingRequiresConfirmation, true);\n  assert.equal(body.relationshipReport.valid, true, JSON.stringify(body.relationshipReport.issues));\n  assert.equal(body.relationshipReport.checkedReferenceCount, 3);
 });
