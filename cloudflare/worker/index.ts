@@ -15,6 +15,7 @@ import { validateMigrationRelations } from "./migration-relations";
 import { hasBlockingMigration } from "./migration-write-guard";
 import { buildGlobalDataMutationStatements, type DataMutationRequest, type ExistingDataMutationRecord } from "./data-mutations";
 import { digestDataMutationRequest, isValidDataMutationOperationId, saltedMutationFingerprint } from "./data-mutation-idempotency";
+import { buildUserProjectAssignmentStatements, type UserProjectAssignmentRow } from "./user-project-assignments";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -1098,6 +1099,19 @@ export default {
           const profileInput = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
             ? body.profile as Record<string, unknown> : {};
           const scheduledRole = role === "employee" || role === "supervisor";
+          let assignedProjectIds: string[] | null = null;
+          if (body.assignedProjectIds !== undefined) {
+            if (!Array.isArray(body.assignedProjectIds) ||
+                body.assignedProjectIds.some((id) => typeof id !== "string" || !id.trim() || id.length > 128)) {
+              return json({ error: "invalid_project_assignments" }, 400);
+            }
+            assignedProjectIds = [...body.assignedProjectIds] as string[];
+            if (new Set(assignedProjectIds).size !== assignedProjectIds.length) {
+              return json({ error: "duplicate_project_assignment" }, 400);
+            }
+            if (!scheduledRole) return json({ error: "invalid_project_assignments" }, 400);
+            assignedProjectIds.sort();
+          }
           const teamId = scheduledRole && typeof profileInput.teamId === "string" ? profileInput.teamId.trim().slice(0, 120) : "";
           const supervisorId = role === "employee" && typeof profileInput.supervisorId === "string"
             ? profileInput.supervisorId.trim().slice(0, 120) : "";
@@ -1122,7 +1136,7 @@ export default {
           const passwordFingerprint = await saltedMutationFingerprint(password, `${actor.id}:${operationId}:user-create`);
           const requestDigest = await digestDataMutationRequest([{
             username: username || null, matricule: matricule || null, fullName,
-            email: email || null, role, profile: profileDigest, passwordFingerprint,
+            email: email || null, role, profile: profileDigest, assignedProjectIds, passwordFingerprint,
           }]);
           const previousReceipt = await env.DB.prepare(
             "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
@@ -1226,6 +1240,27 @@ export default {
                 password_hash, profile_json, created_at, updated_at
               FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
             `).bind());
+          }
+          if (assignedProjectIds !== null) {
+            const projectRows = await env.DB.prepare(
+              "SELECT record_id, payload, updated_at, owner_user_id FROM app_records WHERE collection = 'projects' AND owner_user_id IS NULL"
+            ).all<UserProjectAssignmentRow>();
+            try {
+              const assignmentPlan = buildUserProjectAssignmentStatements(
+                env.DB,
+                { id: userId, fullName, matricule, teamId },
+                assignedProjectIds,
+                projectRows.results ?? [],
+                actor.id,
+                now,
+                (projectRows.results ?? []).map(() => "aud_" + hex(crypto.getRandomValues(new Uint8Array(12)))),
+              );
+              statements.push(...assignmentPlan.statements as unknown as D1Statement[]);
+            } catch (error) {
+              const code = error instanceof Error ? error.message : "";
+              if (code === "INVALID_PROJECT_ASSIGNMENT") return json({ error: "invalid_project_assignments" }, 400);
+              throw error;
+            }
           }
           statements.push(env.DB.prepare(
             "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) SELECT ?, ?, ?, 'user', ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
