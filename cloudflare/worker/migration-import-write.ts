@@ -31,7 +31,7 @@ function requiredString(value: unknown, code: string): string {
 }
 
 function validTimestamp(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value)) return false;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
@@ -43,7 +43,7 @@ function validPasswordHash(value: unknown): value is string {
     return /^[a-f0-9]{32}$/i.test(parts[0]) && /^[a-f0-9]{64}$/i.test(parts[1]);
   }
   return parts.length === 4 && parts[0] === "pbkdf2" &&
-    /^\\d+$/.test(parts[1]) && Number(parts[1]) >= 100000 && Number(parts[1]) <= 1000000 &&
+    /^\d+$/.test(parts[1]) && Number(parts[1]) >= 100000 && Number(parts[1]) <= 1000000 &&
     /^[A-Za-z0-9+/]{22}==$/.test(parts[2]) && /^[A-Za-z0-9+/]{43}=$/.test(parts[3]);
 }
 
