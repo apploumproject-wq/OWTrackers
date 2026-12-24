@@ -74,7 +74,7 @@ Cette route reste strictement en lecture seule : elle ne crée aucune ligne D1, 
 - [x] Import local contrôlé, réconcilié, reprenable et annulable sur D1 local (pas encore sur D1 distant).
 - [x] Gestion centralisée initiale des utilisateurs, rôles, équipes et permissions.
 - [x] Validation serveur et journal d'audit pour les routes couvertes.
-- [x] Première API de mutations globales avec versions attendues, validateurs de payload et reçus idempotents.
+- [x] Première API de mutations globales avec versions attendues, validateurs de payload, reçus idempotents et gardes de références D1.
 - [ ] Mutations des workflows employé et des domaines métier restants.
 
 ### Phase 3 — Migration fonctionnelle par domaines
