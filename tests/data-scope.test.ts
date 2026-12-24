@@ -8,6 +8,7 @@ const accounts = [
   { id: "emp-b", role: "employee" as const, teamId: "team-b", supervisorId: "sup-b", accountStatus: "actif" },
   { id: "emp-mismatch", role: "employee" as const, teamId: "team-a", supervisorId: "sup-b", accountStatus: "actif" },
   { id: "emp-archived", role: "employee" as const, teamId: "team-a", supervisorId: "sup-a", accountStatus: "archive" },
+  { id: "emp-disabled", role: "employee" as const, teamId: "team-a", supervisorId: "sup-a", accountStatus: "desactive" },
 ];
 const teams = [
   { id: "team-a", supervisorId: "sup-a" },
@@ -30,6 +31,7 @@ test("supervisor sees only accounts consistently assigned to supervised teams", 
   assert.equal(canAccessScopedRecord(scope, { userId: "emp-b", teamId: "team-b" }), false);
   assert.equal(canAccessScopedRecord(scope, { userId: "emp-mismatch", teamId: "team-a" }), false);
   assert.equal(canAccessScopedRecord(scope, { userId: "emp-archived", teamId: "team-a" }), false);
+  assert.equal(canAccessScopedRecord(scope, { userId: "emp-disabled", teamId: "team-a" }), false);
 });
 
 test("manager keeps the existing multi-team company-wide perimeter", () => {
