@@ -109,6 +109,7 @@ test("rollback route verifies the same backup and executes one atomic rollback b
     DB: {
       prepare(query: string) {
         return {
+          query,
           bind() { return this; },
           async first<T>() {
             if (query.includes("FROM sessions s JOIN users u")) return actor as T;
