@@ -184,9 +184,9 @@ async function main() {
   assert.equal(populatedBootstrap.response.status, 200, JSON.stringify(populatedBootstrap.data));
   assert.equal(populatedBootstrap.data.data.companies.length, 1);
   assert.equal(populatedBootstrap.data.users.length, 2);
-  assert.equal(populatedBootstrap.data.teams.length, 1);
-  assert.equal(populatedBootstrap.data.schedules.length, 1);
-  assert.equal(populatedBootstrap.data.schedules[0].userId, "local-agent");
+  assert.equal(populatedBootstrap.data.data.teams.length, 1);
+  assert.equal(populatedBootstrap.data.data.schedules.length, 1);
+  assert.equal(populatedBootstrap.data.data.schedules[0].userId, "local-agent");
 
   const rolledBack = await api("/api/migration/rollback", "POST", {
     batchId,
@@ -200,8 +200,8 @@ async function main() {
   assert.equal(restoredBootstrap.response.status, 200, JSON.stringify(restoredBootstrap.data));
   assert.equal(restoredBootstrap.data.data.companies.length, 0);
   assert.equal(restoredBootstrap.data.users.length, 1);
-  assert.equal(restoredBootstrap.data.teams.length, 0);
-  assert.equal(restoredBootstrap.data.schedules.length, 0);
+  assert.equal(restoredBootstrap.data.data.teams.length, 0);
+  assert.equal(restoredBootstrap.data.data.schedules.length, 0);
 
   const createCompanyBody = {
     operationId: "operation-create-company-0001",
