@@ -21,6 +21,7 @@ function fakeDb() {
 }
 
 const digest = "a".repeat(64);
+const validLegacyHash = "a".repeat(32) + "$" + "b".repeat(64);
 const base = {
   chunkKey: "app_records:companies:0",
   target: "app_records" as const,
@@ -52,7 +53,7 @@ test("new-user writes never import the primary administrator", () => {
         id: "employee-1", username: "employee", username_normalized: "employee",
         matricule: null, matricule_normalized: null, email: null, email_normalized: null,
         full_name: "Employee", role: "employee", account_status: "actif",
-        is_primary_admin: 0, password_hash: "legacy-hash", profile_json: "{}",
+        is_primary_admin: 0, password_hash: validLegacyHash, profile_json: "{}",
       },
     }],
   };
@@ -60,7 +61,7 @@ test("new-user writes never import the primary administrator", () => {
   assert.match(captured[0].sql, /^INSERT INTO users/);
   assert.match(captured[0].sql, /is_primary_admin, password_hash/);
   assert.equal(captured[0].values[0], "employee-1");
-  assert.equal(captured[0].values.includes("legacy-hash"), true);
+  assert.equal(captured[0].values.includes(validLegacyHash), true);
 });
 
 test("permission and planning records are insert-only and strictly validated", () => {
@@ -85,4 +86,24 @@ test("rejects unsupported targets, empty chunks and malformed digests", () => {
   assert.throws(() => buildImportChunkStatements(db, "batch-1", { ...base, records: [] }, digest, "admin-1", "now"), /INVALID_CHUNK_SIZE/);
   assert.throws(() => buildImportChunkStatements(db, "batch-1", base, "bad", "admin-1", "now"), /INVALID_CHUNK_DIGEST/);
   assert.throws(() => buildImportChunkStatements(db, "batch-1", { ...base, target: "users" }, digest, "admin-1", "now"), /UNSUPPORTED_IMPORT_TARGET/);
+});
+
+test("rejects malformed imported account hashes and inconsistent normalized identifiers", () => {
+  const { db } = fakeDb();
+  const chunk: MigrationImportChunk = {
+    chunkKey: "users:users:0", target: "users", collection: "users", chunkIndex: 0,
+    records: [{
+      recordId: "employee-1", ownerUserId: null,
+      payload: {
+        id: "employee-1", username: "employee", username_normalized: "different",
+        matricule: null, matricule_normalized: null, email: null, email_normalized: null,
+        full_name: "Employee", role: "employee", account_status: "actif",
+        is_primary_admin: 0, password_hash: "pbkdf2$310000$bad$salt", profile_json: "{}",
+      },
+    }],
+  };
+  assert.throws(
+    () => buildImportChunkStatements(db, "batch-1", chunk, digest, "admin-1", "2026-01-01T00:00:00.000Z"),
+    /INVALID_USER_IMPORT_RECORD/,
+  );
 });
