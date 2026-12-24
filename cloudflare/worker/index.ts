@@ -3000,6 +3000,267 @@ export default {
         return json(responseBody);
       }
 
+      if (request.method === "POST" && path === "/api/outing-requests") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const parsed = await readJsonLimited(request, 100_000);
+        if (!parsed.value) return json({ error: parsed.error ?? "invalid_json" }, parsed.error === "body_too_large" ? 413 : 400);
+        const body = parsed.value;
+        const operationId = body.operationId;
+        const reason = body.reason;
+        const details = typeof body.details === "string" ? body.details.trim() : "";
+        const plannedWindow = typeof body.plannedWindow === "string" ? body.plannedWindow.trim() : "";
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (reason !== "sortie_medecin" && reason !== "sortie_personnelle") {
+          return json({ error: "invalid_outing_request_reason" }, 400);
+        }
+        if (details.length > 1000 || plannedWindow.length > 200) return json({ error: "invalid_outing_request_details" }, 400);
+        const normalizedWindow = plannedWindow || "Immédiat";
+        const requestDigest = await digestDataMutationRequest([{ reason, details, plannedWindow: normalizedWindow }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        let profile: Record<string, unknown>;
+        try {
+          profile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("INVALID_PROFILE");
+        } catch {
+          return json({ error: "invalid_user_profile" }, 500);
+        }
+        const now = new Date(Math.max(Date.now(), Date.parse(actor.updated_at) + 1)).toISOString();
+        const outingRequest = {
+          id: "auth_" + hex(crypto.getRandomValues(new Uint8Array(16))),
+          userId: actor.id,
+          employeeName: actor.full_name,
+          teamId: typeof profile.teamId === "string" ? profile.teamId : "",
+          reason,
+          details,
+          requestedAt: now,
+          plannedWindow: normalizedWindow,
+          status: "en_attente",
+        };
+        const responseBody = { request: outingRequest };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'outing_requests', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(outingRequest.id, actor.id, JSON.stringify(outingRequest), now, now, actor.id, actor.id, actor.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, reason, created_at) VALUES (?, ?, 'outing_request.create', 'outing_request', ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id,
+            outingRequest.id, JSON.stringify(outingRequest), "Demande d'autorisation de sortie", now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("OUTING_REQUEST_CREATE_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "outing_request_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/outing-requests/review") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
+        const decision = body.decision;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!requestId || (decision !== "approuvee" && decision !== "refusee")) {
+          return json({ error: "invalid_outing_review" }, 400);
+        }
+        const requestDigest = await digestDataMutationRequest([{ requestId, decision }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+
+        const permissionRows = await env.DB.prepare(
+          "SELECT permission, enabled FROM supervisor_permissions"
+        ).all<{ permission: string; enabled: number }>();
+        const permissions = resolveEffectivePermissions(
+          actor.role as "admin" | "manager" | "supervisor" | "employee",
+          permissionRows.results ?? [],
+        );
+        if (!permissions.includes("approve:outings")) return json({ error: "forbidden" }, 403);
+        const outingRow = await env.DB.prepare(
+          "SELECT payload, updated_at, owner_user_id FROM app_records WHERE collection = 'outing_requests' AND record_id = ?"
+        ).bind(requestId).first<{ payload: string; updated_at: string; owner_user_id: string | null }>();
+        if (!outingRow || !outingRow.owner_user_id) return json({ error: "outing_request_not_found" }, 404);
+        let outingRequest: Record<string, unknown>;
+        try {
+          outingRequest = JSON.parse(outingRow.payload) as Record<string, unknown>;
+        } catch {
+          return json({ error: "invalid_outing_request" }, 500);
+        }
+        if (!outingRequest || outingRequest.id !== requestId || outingRequest.userId !== outingRow.owner_user_id ||
+            !["sortie_medecin", "sortie_personnelle"].includes(String(outingRequest.reason)) ||
+            outingRequest.status !== "en_attente") {
+          return json({ error: "outing_request_not_pending" }, 409);
+        }
+        if (actor.role !== "admin") {
+          let actorProfile: Record<string, unknown>;
+          try {
+            actorProfile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          } catch {
+            return json({ error: "invalid_user_profile" }, 500);
+          }
+          const targetUser = await env.DB.prepare(
+            "SELECT profile_json FROM users WHERE id = ?"
+          ).bind(outingRow.owner_user_id).first<{ profile_json: string }>();
+          if (!targetUser) return json({ error: "outing_request_not_found" }, 404);
+          let targetProfile: Record<string, unknown>;
+          try {
+            targetProfile = JSON.parse(targetUser.profile_json) as Record<string, unknown>;
+          } catch {
+            return json({ error: "invalid_target_profile" }, 500);
+          }
+          const actorTeamId = typeof actorProfile.teamId === "string" ? actorProfile.teamId : "";
+          const targetTeamId = typeof targetProfile.teamId === "string" ? targetProfile.teamId : "";
+          if (!actorTeamId || actorTeamId !== targetTeamId) return json({ error: "forbidden" }, 403);
+        }
+
+        const previousUpdatedAt = Date.parse(outingRow.updated_at);
+        const now = new Date(Math.max(Date.now(), Number.isFinite(previousUpdatedAt) ? previousUpdatedAt + 1 : Date.now())).toISOString();
+        const updatedRequest = {
+          ...outingRequest,
+          status: decision,
+          reviewedBy: actor.full_name,
+          reviewedAt: now,
+        };
+        const responseBody = { request: updatedRequest };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'outing_requests' AND record_id = ? AND owner_user_id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(updatedRequest), now, actor.id, requestId, outingRow.owner_user_id, outingRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'outing_request.review', 'outing_request', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, requestId,
+            JSON.stringify(outingRequest), JSON.stringify(updatedRequest), decision, now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("OUTING_REQUEST_REVIEW_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "outing_review_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
       // Read-only, role-filtered bootstrap. Collection names are fixed here;
       // callers cannot choose arbitrary D1 collections or bypass row filtering.
       if (request.method === "GET" && path === "/api/data/bootstrap") {
