@@ -111,6 +111,16 @@ async function main() {
   assert.equal(blockedBootstrap.response.status, 503);
   assert.equal(blockedBootstrap.data.error, "migration_in_progress");
 
+  const blockedUserCreate = await api("/api/users", "POST", {
+    username: "other.employee",
+    fullName: "Other Employee",
+    role: "employee",
+    password: "Test-Only-Employee-Password-2026!",
+    email: "other@example.test",
+  }, cookie);
+  assert.equal(blockedUserCreate.response.status, 503);
+  assert.equal(blockedUserCreate.data.error, "migration_in_progress");
+
   const incompleteFinalize = await api("/api/migration/finalize", "POST", { batchId }, cookie);
   assert.equal(incompleteFinalize.response.status, 409);
   assert.equal(incompleteFinalize.data.error, "migration_chunks_incomplete");
