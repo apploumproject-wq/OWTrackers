@@ -49,9 +49,9 @@ npx wrangler secret put SETUP_SECRET
 
 `src/services/cloudflareAuthService.ts` fournit un client TypeScript same-origin pour les routes de statut, connexion, session courante, déconnexion et initialisation. Il est utilisé uniquement par le panneau de migration administrateur, pas comme connexion principale de l’application. Il utilise le cookie HttpOnly géré par le Worker (`credentials: 'same-origin'`) et ne copie jamais le jeton de session dans `localStorage` ou `sessionStorage`.
 
-Le secret d'initialisation est transmis uniquement dans l'en-tête de la requête initiale ; il n'est ni conservé ni inclus dans les variables Vite. Le module reste volontairement non connecté aux écrans React : le stockage métier et les autorisations API ne sont pas encore migrés, donc activer maintenant cette connexion pourrait laisser l'application afficher des données locales comme si elles étaient centralisées.
+Le secret d'initialisation est transmis uniquement dans l'en-tête de la requête initiale ; il n'est ni conservé ni inclus dans les variables Vite. Le client est utilisé par le panneau de migration séparé dans les paramètres administrateur, mais pas par les écrans de connexion principaux. Le stockage métier et les autorisations API ne sont pas encore migrés, donc cette session Cloudflare ne doit pas être confondue avec la session principale de l'application.
 
-**Important:** these routes are a backend foundation, not yet wired to the React login screens. The rest of the app still reads and writes business data through localStorage. Do not deploy this as a completed multi-user production app or create live user accounts until the remaining API authorization and data migration phases are complete.
+**Important:** the separate migration panel uses these routes, but the main React login screens do not. The rest of the app still reads and writes business data through localStorage. Do not deploy this as a completed multi-user production app or create live user accounts until the remaining API authorization and data migration phases are complete.
 
 ## API de gestion des utilisateurs (première étape)
 
