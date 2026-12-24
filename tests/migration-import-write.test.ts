@@ -3,8 +3,12 @@ import test from "node:test";
 import { applyImportChunkIdempotently, buildImportChunkStatements } from "../cloudflare/worker/migration-import-write";
 import type { MigrationImportChunk } from "../cloudflare/worker/migration-import-plan";
 
-function fakeDb(receipt: { received_digest: string; record_count: number } | null = null) {
+function fakeDb(
+  receipt: { received_digest: string; record_count: number } | null = null,
+  batchCreatesReceipt = true,
+) {
   const captured: Array<{ sql: string; values: unknown[] }> = [];
+  let storedReceipt = receipt;
   let batchCalls = 0;
   const db = {
     prepare(sql: string) {
@@ -14,7 +18,7 @@ function fakeDb(receipt: { received_digest: string; record_count: number } | nul
           return {
             bind() { throw new Error("unexpected rebind"); },
             async first<T>() {
-              if (sql.includes("SELECT received_digest")) return receipt as T | null;
+              if (sql.includes("SELECT received_digest")) return storedReceipt as T | null;
               return null;
             },
           };
@@ -23,6 +27,13 @@ function fakeDb(receipt: { received_digest: string; record_count: number } | nul
     },
     async batch() {
       batchCalls += 1;
+      const receiptStatement = captured.findLast(({ sql }) => sql.includes("INSERT INTO migration_import_chunks"));
+      if (batchCreatesReceipt && receiptStatement) {
+        storedReceipt = {
+          received_digest: String(receiptStatement.values[2]),
+          record_count: Number(receiptStatement.values[3]),
+        };
+      }
       return [];
     },
   };
@@ -219,4 +230,14 @@ test("concurrent identical retry recognizes the winner's durable receipt", async
   );
   assert.equal(result, "already_imported");
   assert.equal(batchCalls, 1);
+});
+
+
+test("chunk write is rejected when the batch is no longer active and no receipt is created", async () => {
+  const fake = fakeDb(null, false);
+  await assert.rejects(
+    () => applyImportChunkIdempotently(fake.db, "batch-1", base, digest, "admin-1", "2026-01-01T00:00:00.000Z"),
+    /IMPORT_BATCH_NOT_ACTIVE/,
+  );
+  assert.equal(fake.batchCalls, 1);
 });
