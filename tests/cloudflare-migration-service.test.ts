@@ -5,6 +5,7 @@ import {
   CloudflareMigrationPreviewError,
 } from "../src/services/cloudflareMigrationService";
 import type { LocalMigrationBackupV1 } from "../src/services/localMigrationBackup";
+import { cloudflareDataService, CloudflareDataError } from "../src/services/cloudflareDataService";
 
 const originalFetch = globalThis.fetch;
 
@@ -94,6 +95,79 @@ test("migration preview client rejects a response that does not prove it was rea
       cloudflareMigrationService.previewBackup(backup),
       (error: unknown) => error instanceof CloudflareMigrationPreviewError &&
         error.code === "invalid_migration_preview_response",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+const validBootstrap = {
+  schemaVersion: 1,
+  actor: { id: "employee-1", fullName: "Employee One", role: "employee", isPrimaryAdmin: false },
+  permissions: [],
+  canAccessPlanning: false,
+  users: [{ id: "employee-1", fullName: "Employee One", role: "employee", isPrimaryAdmin: false }],
+  data: { companies: [{ id: "company-1" }], activities: [] },
+  counts: { companies: 1, activities: 0 },
+};
+
+test("bootstrap client validates the read-only payload and uses same-origin no-store fetch", async () => {
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input);
+    requestInit = init;
+    return new Response(JSON.stringify(validBootstrap), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const result = await cloudflareDataService.getBootstrap();
+    assert.equal(requestUrl, "/api/data/bootstrap");
+    assert.equal(requestInit?.method, "GET");
+    assert.equal(requestInit?.credentials, "same-origin");
+    assert.equal(requestInit?.cache, "no-store");
+    assert.equal(result.counts.companies, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("bootstrap client rejects inconsistent collection counts and malformed users", async () => {
+  for (const payload of [
+    { ...validBootstrap, counts: { companies: 2, activities: 0 } },
+    { ...validBootstrap, users: [{ fullName: "No stable ID" }] },
+  ]) {
+    globalThis.fetch = (async () => new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+    try {
+      await assert.rejects(
+        cloudflareDataService.getBootstrap(),
+        (error: unknown) => error instanceof CloudflareDataError &&
+          error.status === 502 && error.code === "invalid_bootstrap_response",
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+});
+
+test("bootstrap client translates expired sessions without accepting an error payload as data", async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    error: "authentication_required",
+  }), {
+    status: 401,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.getBootstrap(),
+      (error: unknown) => error instanceof CloudflareDataError &&
+        error.status === 401 && error.message.includes("reconnecter"),
     );
   } finally {
     globalThis.fetch = originalFetch;
