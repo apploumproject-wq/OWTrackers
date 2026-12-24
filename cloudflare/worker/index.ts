@@ -237,8 +237,30 @@ function validateMigrationEnvelope(value: unknown): { keyCount: number; recordCo
   ).length;
   if (!accounts.length) errors.push("NO_ACCOUNTS");
   if (primaryAdminCount !== 1) errors.push("PRIMARY_ADMIN_COUNT");
+  const stringListKeys = [
+    "owtrackers_supervisor_perms_v1",
+    "owtrackers_planning_access_users_v1",
+  ];
+  for (const key of stringListKeys) {
+    const value = entries[key];
+    if (value === undefined) continue;
+    if (!Array.isArray(value)) {
+      errors.push("INVALID_STRING_LIST:" + key);
+      continue;
+    }
+    const seen = new Set<string>();
+    value.forEach((item, index) => {
+      if (typeof item !== "string" || !item.trim()) {
+        errors.push("INVALID_STRING_LIST_ITEM:" + key + ":" + index);
+      } else if (seen.has(item)) {
+        errors.push("DUPLICATE_STRING_LIST_ITEM:" + key + ":" + item);
+      } else {
+        seen.add(item);
+      }
+    });
+  }
   for (const [key, collection] of Object.entries(entries)) {
-    if (!Array.isArray(collection)) continue;
+    if (!Array.isArray(collection) || stringListKeys.includes(key)) continue;
     const ids = new Set<string>();
     collection.forEach((item, index) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
