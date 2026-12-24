@@ -53,3 +53,23 @@ test("manifest rejects invalid source digests and inconsistent plans", async () 
   invalid.totalRecordCount = 2;
   await assert.rejects(() => buildMigrationImportManifest(invalid, "c".repeat(64)), /IMPORT_PLAN_COUNT_MISMATCH/);
 });
+
+test("manifest rejects duplicate record IDs across chunks and inconsistent chunk keys", async () => {
+  const duplicate = plan();
+  const second = structuredClone(duplicate.chunks[0]);
+  second.chunkIndex = 1;
+  second.chunkKey = "app_records:companies:1";
+  duplicate.chunks.push(second);
+  duplicate.totalRecordCount = 2;
+  await assert.rejects(
+    () => buildMigrationImportManifest(duplicate, "d".repeat(64)),
+    /DUPLICATE_IMPORT_RECORD_ACROSS_CHUNKS/,
+  );
+
+  const malformed = plan();
+  malformed.chunks[0].chunkKey = "app_records:companies:9";
+  await assert.rejects(
+    () => buildMigrationImportManifest(malformed, "e".repeat(64)),
+    /INVALID_IMPORT_CHUNK/,
+  );
+});
