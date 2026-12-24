@@ -52,6 +52,11 @@ export async function applyImportChunkIdempotently(
         "success" in result && (result as { success?: unknown }).success === false))) {
       throw new Error("IMPORT_BATCH_REPORTED_FAILURE");
     }
+    const committed = await findChunkReceipt(db, batchId, chunk.chunkKey);
+    if (!committed) throw new Error("IMPORT_BATCH_NOT_ACTIVE");
+    if (committed.received_digest !== contentDigest || committed.record_count !== chunk.records.length) {
+      throw new Error("CHUNK_RECEIPT_CONFLICT");
+    }
     return "imported";
   } catch (error) {
     // A concurrent identical request may have won the unique receipt race.
@@ -179,21 +184,21 @@ export function buildImportChunkStatements(
         throw new Error("INVALID_USER_IMPORT_RECORD");
       }
       statements.push(db.prepare(
-        "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)"
+        "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status IN ('running', 'failed'))"
       ).bind(
         record.recordId, p.username, p.username_normalized, p.matricule, p.matricule_normalized,
         p.email, p.email_normalized, p.full_name, p.role, p.account_status,
-        p.password_hash, p.profile_json, importedAt, importedAt,
+        p.password_hash, p.profile_json, importedAt, importedAt, batchId,
       ));
     }
   } else if (chunk.target === "app_records" && APP_COLLECTIONS.has(chunk.collection)) {
     for (const record of chunk.records) {
       validateAppRecord(chunk.collection, record);
       statements.push(db.prepare(
-        "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status IN ('running', 'failed'))"
       ).bind(
         chunk.collection, record.recordId, record.ownerUserId,
-        JSON.stringify(record.payload), importedAt, importedAt, actorId,
+        JSON.stringify(record.payload), importedAt, importedAt, actorId, batchId,
       ));
     }
   } else if (chunk.target === "supervisor_permissions" && chunk.collection === "supervisor_permissions") {
@@ -204,8 +209,8 @@ export function buildImportChunkStatements(
         throw new Error("INVALID_PERMISSION_RECORD");
       }
       statements.push(db.prepare(
-        "INSERT INTO supervisor_permissions (permission, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?)"
-      ).bind(permission, record.payload.enabled, importedAt, actorId));
+        "INSERT INTO supervisor_permissions (permission, enabled, updated_at, updated_by) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status IN ('running', 'failed'))"
+      ).bind(permission, record.payload.enabled, importedAt, actorId, batchId));
     }
   } else if (chunk.target === "planning_access" && chunk.collection === "planning_access") {
     for (const record of chunk.records) {
@@ -214,15 +219,15 @@ export function buildImportChunkStatements(
         throw new Error("INVALID_PLANNING_ACCESS_RECORD");
       }
       statements.push(db.prepare(
-        "INSERT INTO planning_access (user_id, enabled, updated_at, updated_by) VALUES (?, 1, ?, ?)"
-      ).bind(userId, importedAt, actorId));
+        "INSERT INTO planning_access (user_id, enabled, updated_at, updated_by) SELECT ?, 1, ?, ? WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status IN ('running', 'failed'))"
+      ).bind(userId, importedAt, actorId, batchId));
     }
   } else {
     throw new Error("UNSUPPORTED_IMPORT_TARGET");
   }
 
   statements.push(db.prepare(
-    "INSERT INTO migration_import_chunks (batch_id, chunk_key, received_digest, record_count, imported_at) VALUES (?, ?, ?, ?, ?)"
-  ).bind(batchId, chunk.chunkKey, contentDigest, chunk.records.length, importedAt));
+    "INSERT INTO migration_import_chunks (batch_id, chunk_key, received_digest, record_count, imported_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status IN ('running', 'failed'))"
+  ).bind(batchId, chunk.chunkKey, contentDigest, chunk.records.length, importedAt, batchId));
   return statements;
 }
