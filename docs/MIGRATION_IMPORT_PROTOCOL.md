@@ -1,6 +1,6 @@
 # Protocole d'import OWTrackers — conception et garde-fous
 
-Ce document décrit le protocole d'import Cloudflare. Le Worker possède maintenant les routes de prévisualisation, préparation, état, réception de lots, finalisation et rollback vérifié. La préparation crée uniquement le verrou et les métadonnées ; les lots ne sont écrits que lorsqu'un administrateur les envoie. Le parcours React n'est pas encore intégré et aucun import réel ni déploiement n'a été effectué.
+Ce document décrit le protocole d'import Cloudflare. Le Worker possède maintenant les routes de prévisualisation, préparation, état, réception de lots, finalisation et rollback vérifié. La préparation crée uniquement le verrou et les métadonnées ; les lots ne sont écrits que lorsqu'un administrateur les envoie. Le service client `src/services/cloudflareMigrationService.ts` sait maintenant préparer, reprendre, envoyer les lots, finaliser et demander un rollback. Le parcours React n'est pas encore intégré : `App.tsx` utilise toujours le stockage local et les clients d'authentification/données Cloudflare ne sont pas encore raccordés à l'application. Aucun import réel ni déploiement n'a été effectué.
 
 ## Principes obligatoires
 
