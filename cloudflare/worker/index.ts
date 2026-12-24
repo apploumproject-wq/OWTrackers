@@ -337,7 +337,8 @@ export default {
              role, account_status, is_primary_admin, password_hash, profile_json
            )
            SELECT ?, ?, ?, ?, ?, ?, 'admin', 'actif', 1, ?, ?
-           WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_primary_admin = 1)`
+           WHERE NOT EXISTS (SELECT 1 FROM users WHERE is_primary_admin = 1)
+             AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))`
         ).bind(userId, username, username.toLowerCase(), email || null, email || null, fullName, passwordHash, JSON.stringify(profile)).run();
         if (!inserted.success || (inserted.meta?.changes ?? 0) !== 1) {
           return json({ error: "L’initialisation est déjà effectuée." }, 409);
@@ -599,7 +600,7 @@ export default {
           try {
             await env.DB.batch([
               env.DB.prepare(
-                "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', 0, ?, ?, ?, ?)"
+                "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', 0, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
               ).bind(userId, username, username.toLowerCase(), matricule || null, matricule ? matricule.toLowerCase() : null,
                 email || null, email || null, fullName, role, passwordHash, JSON.stringify(profile), now, now),
               env.DB.prepare(
@@ -711,7 +712,7 @@ export default {
         const after = { username, matricule: matricule || null, email: email || null, fullName, role, accountStatus };
         const statements: D1Statement[] = [
           env.DB.prepare(
-            "UPDATE users SET username = ?, username_normalized = ?, matricule = ?, matricule_normalized = ?, email = ?, email_normalized = ?, full_name = ?, role = ?, account_status = ?, password_hash = ?, profile_json = ?, updated_at = ? WHERE id = ?"
+            "UPDATE users SET username = ?, username_normalized = ?, matricule = ?, matricule_normalized = ?, email = ?, email_normalized = ?, full_name = ?, role = ?, account_status = ?, password_hash = ?, profile_json = ?, updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
           ).bind(username, username.toLowerCase(), matricule || null, matricule ? matricule.toLowerCase() : null,
             email || null, email || null, fullName, role, accountStatus, passwordHash, JSON.stringify(profile), now, userId),
           env.DB.prepare(
@@ -943,9 +944,9 @@ export default {
           const before = (oldRows.results ?? []).map((row) => row.permission);
           const now = new Date().toISOString();
           const statements: D1Statement[] = [
-            env.DB.prepare("DELETE FROM supervisor_permissions"),
+            env.DB.prepare("DELETE FROM supervisor_permissions WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"),
             ...configurable.map((permission) => env.DB.prepare(
-              "INSERT INTO supervisor_permissions (permission, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?)"
+              "INSERT INTO supervisor_permissions (permission, enabled, updated_at, updated_by) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
             ).bind(permission, enabled.includes(permission) ? 1 : 0, now, actor.id)),
             env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
               .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.supervisor_permissions.update", "permission_set", "supervisor", JSON.stringify(before), JSON.stringify(enabled), now),
@@ -975,7 +976,7 @@ export default {
           const old = await env.DB.prepare("SELECT enabled FROM planning_access WHERE user_id = ?").bind(userId).first<{ enabled: number }>();
           const now = new Date().toISOString();
           await env.DB.batch([
-            env.DB.prepare("INSERT INTO planning_access (user_id, enabled, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
+            env.DB.prepare("INSERT INTO planning_access (user_id, enabled, updated_at, updated_by) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at, updated_by = excluded.updated_by WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))")
               .bind(userId, body.enabled ? 1 : 0, now, actor.id),
             env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
               .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.planning.update", "user", userId, JSON.stringify({ enabled: old?.enabled === 1 }), JSON.stringify({ enabled: body.enabled }), now),
