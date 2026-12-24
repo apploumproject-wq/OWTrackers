@@ -170,6 +170,7 @@ test("migration import client prepares, resumes state, uploads chunks sequential
     const result = await cloudflareMigrationService.importBackup(
       importBackup,
       importPreview,
+      true,
       (item) => progress.push(item.importedChunkCount),
     );
     assert.deepEqual(result, { batchId: "batch-1", alreadyCompleted: false });
@@ -219,7 +220,7 @@ test("migration import client resumes already acknowledged chunks without upload
     throw new Error("Unexpected request: " + url);
   }) as typeof fetch;
   try {
-    const result = await cloudflareMigrationService.importBackup(importBackup, importPreview);
+    const result = await cloudflareMigrationService.importBackup(importBackup, importPreview, true);
     assert.deepEqual(result, { batchId: "batch-1", alreadyCompleted: false });
     assert.equal(urls.includes("/api/migration/chunk"), false);
   } finally {
