@@ -73,6 +73,7 @@ function makeEnv(state: any): Env {
       prepare: (query: string) => new FakeStatement(query, state),
       async batch(statements: FakeStatement[]) {
         state.batchCalls += 1;
+        if (state.batchError) throw new Error(String(state.batchError));
         const receipt = statements.find((statement) => statement.query.includes("INSERT INTO migration_import_chunks"));
         assert.ok(receipt);
         state.receipt = {
@@ -170,4 +171,18 @@ test("migration state reports acknowledged chunks and remaining record counts", 
   assert.equal(body.importedRecordCount, 1);
   assert.equal(body.importedChunkCount, 1);
   assert.equal(body.chunkCount, 1);
+});
+
+test("chunk route reports a safe conflict when a destination row already exists", async () => {
+  const manifest = await makeManifest([appChunk]);
+  const state = {
+    status: "running", manifest, receipt: null, receipts: [], batchCalls: 0,
+    batchError: "UNIQUE constraint failed: app_records.collection, app_records.record_id",
+  };
+  const expected = manifest.chunks[0];
+  const response = await worker.fetch(request(appChunk, expected.contentDigest), makeEnv(state));
+  assert.equal(response.status, 409);
+  const body = await response.json() as { error: string };
+  assert.equal(body.error, "import_record_conflict");
+  assert.equal(state.receipts.length, 0);
 });
