@@ -220,6 +220,10 @@ export function CloudflareMigrationPanel() {
   const primaryAdminItem = preview?.accountReconciliation.items.find(
     (item) => item.status === "primary_admin_confirmation_required",
   );
+  const primaryAdminSourceId = backup && Array.isArray(backup.entries.owtrackers_accounts_v2)
+    ? (backup.entries.owtrackers_accounts_v2 as Array<{ id?: string; isPrimaryAdmin?: boolean }>).find((item) => item.isPrimaryAdmin === true)?.id
+    : undefined;
+  const primaryAdminTargetId = primaryAdminItem?.targetUserId ?? preview?.accountReconciliation.primaryAdminTargetId;
 
   return (
     <section className="bg-white dark:bg-[#292631] border border-slate-200 dark:border-[#393342] rounded-lg p-5 space-y-4">
@@ -298,6 +302,7 @@ export function CloudflareMigrationPanel() {
                 <div className="rounded-lg border border-slate-200 dark:border-[#51495E] p-3 space-y-1.5 text-xs">
                   <div className="font-semibold text-slate-900 dark:text-white">Contrôle local : {localReport.valid ? "valide" : "à corriger"}</div>
                   <div className="text-slate-600 dark:text-[#C8C2D0]">{localReport.keyCount} rubriques · {localReport.recordCount} enregistrements · {localReport.accountCount} comptes</div>
+                  {localReport.issues.length > 0 && <ul className="list-disc pl-4 text-red-700 dark:text-red-300">{localReport.issues.map((issue, index) => <li key={index}>{issue.code} — {issue.path}</li>)}</ul>}
                 </div>
               )}
 
@@ -322,9 +327,9 @@ export function CloudflareMigrationPanel() {
                   {localReport?.primaryAdminCount === 1 && (
                     <label className="flex items-start gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
                       <input type="checkbox" checked={confirmPrimaryAdmin} onChange={(e) => setConfirmPrimaryAdmin(e.target.checked)} className="mt-0.5 accent-[#A83CE2]" />
-                      <span>{primaryAdminItem
-                        ? <>Je confirme que l’administrateur principal source <strong>{primaryAdminItem.sourceUserId}</strong> sera rattaché au compte Cloudflare <strong>{primaryAdminItem.targetUserId ?? preview.accountReconciliation.primaryAdminTargetId}</strong>. Son mot de passe Cloudflare sera conservé.</>
-                        : <>Je confirme la reprise avec la correspondance de l’administrateur principal déjà enregistrée sur le serveur, si cette sauvegarde possède un lot existant.</>}</span>
+                      <span>{primaryAdminTargetId
+                        ? <>Je confirme que l’administrateur principal source <strong>{primaryAdminItem?.sourceUserId ?? primaryAdminSourceId}</strong> sera rattaché au compte Cloudflare <strong>{primaryAdminTargetId}</strong>. Le mot de passe Cloudflare existant sera conservé.</>
+                        : <>Je confirme la reprise avec la correspondance de l’administrateur principal déjà enregistrée sur le serveur.</>}</span>
                     </label>
                   )}
                   {!preview.importPlan.valid && <p className="text-xs text-amber-700 dark:text-amber-300">Le plan calculé depuis la prévisualisation courante présente des conflits. Si un lot existe déjà pour cette sauvegarde, le serveur reprendra le mapping original enregistré ; sinon il refusera la préparation sans écrire de données.</p>}
