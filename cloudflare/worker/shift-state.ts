@@ -130,22 +130,38 @@ export function applyActiveTimerPatch(
     const taskId = patch.taskId === undefined ? active.taskId : patch.taskId;
     const companyId = patch.companyId === undefined ? active.companyId : patch.companyId;
     if (taskSnapshot.length > 0) {
-      const matched = taskSnapshot.find((item) => item && typeof item === "object" &&
-        (item as Record<string, unknown>).id === taskId) as Record<string, unknown> | undefined;
-      if (!matched || typeof matched.name !== "string") throw new Error("INVALID_TIMER_TASK");
-      if (patch.taskTitle !== undefined && patch.taskTitle !== matched.name) throw new Error("INVALID_TIMER_TASK");
-      next.taskId = taskId;
-      next.taskTitle = matched.name;
+      if (typeof taskId !== "string" || !taskId) {
+        if (patch.taskTitle !== undefined && patch.taskTitle !== "") throw new Error("INVALID_TIMER_TASK");
+        if (patch.taskId !== undefined) {
+          next.taskId = "";
+          next.taskTitle = "";
+        }
+      } else {
+        const matched = taskSnapshot.find((item) => item && typeof item === "object" &&
+          (item as Record<string, unknown>).id === taskId) as Record<string, unknown> | undefined;
+        if (!matched || typeof matched.name !== "string") throw new Error("INVALID_TIMER_TASK");
+        if (patch.taskTitle !== undefined && patch.taskTitle !== matched.name) throw new Error("INVALID_TIMER_TASK");
+        next.taskId = taskId;
+        next.taskTitle = matched.name;
+      }
     } else {
       if (patch.taskId !== undefined || patch.taskTitle !== undefined) throw new Error("UNEXPECTED_TIMER_TASK");
     }
     if (companySnapshot.length > 0) {
-      const matched = companySnapshot.find((item) => item && typeof item === "object" &&
-        (item as Record<string, unknown>).id === companyId) as Record<string, unknown> | undefined;
-      if (!matched || typeof matched.name !== "string") throw new Error("INVALID_TIMER_COMPANY");
-      if (patch.clientName !== undefined && patch.clientName !== matched.name) throw new Error("INVALID_TIMER_COMPANY");
-      next.companyId = companyId;
-      next.clientName = matched.name;
+      if (typeof companyId !== "string" || !companyId) {
+        if (patch.clientName !== undefined && patch.clientName !== "") throw new Error("INVALID_TIMER_COMPANY");
+        if (patch.companyId !== undefined) {
+          next.companyId = "";
+          next.clientName = "";
+        }
+      } else {
+        const matched = companySnapshot.find((item) => item && typeof item === "object" &&
+          (item as Record<string, unknown>).id === companyId) as Record<string, unknown> | undefined;
+        if (!matched || typeof matched.name !== "string") throw new Error("INVALID_TIMER_COMPANY");
+        if (patch.clientName !== undefined && patch.clientName !== matched.name) throw new Error("INVALID_TIMER_COMPANY");
+        next.companyId = companyId;
+        next.clientName = matched.name;
+      }
     } else {
       if (patch.companyId !== undefined || patch.clientName !== undefined) throw new Error("UNEXPECTED_TIMER_COMPANY");
     }
@@ -172,11 +188,18 @@ export function applyActiveTimerPatch(
     const fields = Array.isArray(active.formFieldsSnapshot) ? active.formFieldsSnapshot : [];
     const activeFields = fields.filter((field) => field && typeof field === "object" &&
       (field as Record<string, unknown>).active === true);
+    if (activeFields.some((field) => typeof (field as Record<string, unknown>).id !== "string")) {
+      throw new Error("INVALID_CUSTOM_RESPONSE_FIELD");
+    }
     const fieldById = new Map(activeFields.map((field) => [
       String((field as Record<string, unknown>).id),
       field as Record<string, unknown>,
     ]));
-    const merged = { ...((active.customResponses ?? {}) as Record<string, unknown>) };
+    const existingResponses = active.customResponses ?? {};
+    if (!existingResponses || typeof existingResponses !== "object" || Array.isArray(existingResponses)) {
+      throw new Error("INVALID_CUSTOM_RESPONSES");
+    }
+    const merged = { ...(existingResponses as Record<string, unknown>) };
     for (const [fieldId, value] of Object.entries(patch.customResponses as Record<string, unknown>)) {
       const field = fieldById.get(fieldId);
       if (!field) throw new Error("INVALID_CUSTOM_RESPONSE_FIELD");
