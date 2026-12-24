@@ -116,8 +116,8 @@ Le panneau `src/components/management/CloudflareMigrationPanel.tsx` est intégr�
 
 ## Limites avant production
 
-- Le schéma D1, les routes de migration et le proxy Pages n’ont pas encore été testés sur une base D1 réelle.
+- La CI applique le schéma et exécute le parcours complet de migration sur D1 local via Wrangler, y compris reprise, idempotence et refus du rollback après modification d’une ligne. Une validation sur une vraie base D1 distante et le proxy Pages déployé reste nécessaire.
 - Les mutations métier Cloudflare ne sont pas encore implémentées ; `/api/data/bootstrap` reste en lecture seule.
 - La connexion principale de `App.tsx` et les lectures/écritures métier restent locales.
 - Le panneau de migration est prêt côté code, mais il ne fonctionnera qu’après le Worker, D1, le secret `SETUP_SECRET`, le paramètre `APP_ORIGIN` et le Service Binding Pages.
-- Aucun identifiant Cloudflare, secret, déploiement ou changement de données n’a été créé ou effectué dans cette phase.
+- Aucun compte/ressource Cloudflare distant, secret de production, déploiement ou changement de données de production n’a été créé ou effectué dans cette phase. Le fichier wrangler.test.toml contient uniquement un secret local CI sans valeur de production.
