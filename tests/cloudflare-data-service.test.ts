@@ -121,3 +121,85 @@ test("bootstrap client uses same-origin credentials and disables caching", async
     globalThis.fetch = originalFetch;
   }
 });
+
+test("mutation client posts same-origin operations and validates returned versions", async () => {
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input);
+    requestInit = init;
+    return new Response(JSON.stringify({
+      results: [{
+        operation: "create",
+        collection: "companies",
+        recordId: "company-2",
+        updatedAt: "2026-12-24T12:00:00.000Z",
+      }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const operations = [{
+      operation: "create" as const,
+      collection: "companies",
+      recordId: "company-2",
+      payload: { id: "company-2", name: "Company Two" },
+    }];
+    const result = await cloudflareDataService.mutate(operations);
+    assert.equal(requestUrl, "/api/data/mutations");
+    assert.equal(requestInit?.method, "POST");
+    assert.equal(requestInit?.credentials, "same-origin");
+    assert.equal(requestInit?.cache, "no-store");
+    assert.equal(new Headers(requestInit?.headers).get("content-type"), "application/json");
+    assert.deepEqual(JSON.parse(String(requestInit?.body)), { operations });
+    assert.equal(result[0].updatedAt, "2026-12-24T12:00:00.000Z");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mutation client maps version conflicts to a reload instruction", async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({ error: "data_record_version_conflict" }), {
+    status: 409,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.mutate([{
+        operation: "update",
+        collection: "companies",
+        recordId: "company-1",
+        payload: { id: "company-1", name: "Changed" },
+        expectedUpdatedAt: "2026-12-24T11:00:00.000Z",
+      }]),
+      (error: unknown) => error instanceof CloudflareDataError &&
+        error.status === 409 && error.code === "data_record_version_conflict" &&
+        error.message.includes("modifiée ailleurs"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("mutation client rejects malformed results and empty batches", async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({ results: [] }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.mutate([{
+        operation: "create",
+        collection: "companies",
+        recordId: "company-1",
+        payload: { id: "company-1" },
+      }]),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_mutation_response",
+    );
+    await assert.rejects(
+      cloudflareDataService.mutate([]),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_mutation_batch",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
