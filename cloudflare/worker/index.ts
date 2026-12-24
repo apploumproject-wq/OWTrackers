@@ -1292,8 +1292,8 @@ export default {
         });
 
         const storedRows = await env.DB.prepare(
-          "SELECT collection, record_id, owner_user_id, payload FROM app_records ORDER BY collection, record_id LIMIT 5000"
-        ).all<{ collection: string; record_id: string; owner_user_id: string | null; payload: string }>();
+          "SELECT collection, record_id, owner_user_id, payload, updated_at FROM app_records ORDER BY collection, record_id LIMIT 5000"
+        ).all<{ collection: string; record_id: string; owner_user_id: string | null; payload: string; updated_at: string }>();
         const parsedRows = (storedRows.results ?? []).flatMap((row) => {
           if (!collectionNames.includes(row.collection)) return [];
           try {
@@ -1303,7 +1303,7 @@ export default {
             if (typeof value.id !== "string") value.id = row.record_id;
             if ((row.collection === "activities" || row.collection === "shift_states") &&
                 typeof value.userId !== "string" && row.owner_user_id) value.userId = row.owner_user_id;
-            return [{ collection: row.collection, value }];
+            return [{ collection: row.collection, recordId: row.record_id, updatedAt: row.updated_at, value }];
           } catch {
             return [];
           }
@@ -1361,9 +1361,20 @@ export default {
         };
 
         const data: Record<string, unknown[]> = {};
+        const versions: Record<string, Record<string, string>> = {};
         for (const collection of collectionNames) {
-          const values = parsedRows.filter((row) => row.collection === collection).map((row) => row.value);
-          data[collection] = filterBootstrapCollection(collection, values, bootstrapActor);
+          const collectionRows = parsedRows.filter((row) => row.collection === collection);
+          const values = collectionRows.map((row) => row.value);
+          const visibleValues = filterBootstrapCollection(collection, values, bootstrapActor);
+          data[collection] = visibleValues;
+          const visibleIds = new Set(visibleValues.flatMap((value) =>
+            value && typeof value === "object" && typeof (value as Record<string, unknown>).id === "string"
+              ? [(value as Record<string, unknown>).id as string]
+              : []
+          ));
+          versions[collection] = Object.fromEntries(collectionRows
+            .filter((row) => visibleIds.has(row.recordId))
+            .map((row) => [row.recordId, row.updatedAt]));
         }
         const visibleAccounts = (rawAccounts.results ?? []).filter((row) =>
           row.account_status === "actif" &&
@@ -1390,6 +1401,7 @@ export default {
           canAccessPlanning: planningAllowed,
           users: visibleAccounts,
           data,
+          versions,
           counts: Object.fromEntries(Object.entries(data).map(([key, values]) => [key, values.length])),
         };
         if (encoder.encode(JSON.stringify(response)).length > 8 * 1024 * 1024) {
