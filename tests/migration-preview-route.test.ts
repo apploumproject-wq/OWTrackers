@@ -68,6 +68,7 @@ test("server migration preview reports account matches without writing or replac
   const body = await response.json() as {
     previewOnly: boolean;
     writesPerformed: boolean;
+    readyForImport: boolean;
     accountReconciliation: {
       safeToPrepare: boolean;
       requiresPrimaryAdminConfirmation: boolean;
@@ -76,6 +77,7 @@ test("server migration preview reports account matches without writing or replac
   };
   assert.equal(body.previewOnly, true);
   assert.equal(body.writesPerformed, false);
+  assert.equal(body.readyForImport, false);
   assert.equal(body.accountReconciliation.safeToPrepare, false);
   assert.equal(body.accountReconciliation.requiresPrimaryAdminConfirmation, true);
   assert.equal(body.accountReconciliation.items[0].targetUserId, "cloud-admin");
