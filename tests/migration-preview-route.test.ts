@@ -53,8 +53,10 @@ test("server migration preview reports account matches without writing or replac
       ],
       owtrackers_teams_v2: [{ id: "team-1", name: "Team 1", supervisorId: "local-admin" }],
       owtrackers_schedules_v2: [{ id: "schedule-1", userId: "local-agent", teamId: "team-1" }],
+      owtrackers_supervisor_perms_v1: ["manage:quality", "approve:outings"],
+      owtrackers_planning_access_users_v1: ["local-agent"],
     },
-    summary: { keyCount: 3, recordCount: 4, jsonBytes: 1000 },
+    summary: { keyCount: 5, recordCount: 7, jsonBytes: 1000 },
   };
   const request = new Request("https://owtrackers.example/api/migration/preview", {
     method: "POST",
