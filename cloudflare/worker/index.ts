@@ -847,7 +847,7 @@ export default {
           if (message === "IMPORT_BATCH_NOT_ACTIVE") {
             return json({ error: "migration_not_resumable" }, 409);
           }
-          if (/constraint failed|unique constraint|foreign key constraint/i.test(message)) {
+          if (message === "IMPORT_BATCH_REPORTED_FAILURE" || /constraint failed|unique constraint|foreign key constraint/i.test(message)) {
             return json({ error: "import_record_conflict" }, 409);
           }
           throw error;
