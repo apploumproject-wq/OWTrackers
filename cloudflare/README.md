@@ -78,7 +78,7 @@ Le Worker expose maintenant `GET /api/data/bootstrap` pour préparer la lecture 
 
 Les références communes (sociétés, tâches, temps de référence et critères) sont lisibles par les rôles concernés. Les données individuelles sont filtrées par propriétaire ; les projets par affectation ; les données qualité des superviseurs par projets accessibles. Les managers conservent le périmètre multi-équipes actuel. Les journaux historiques et agrégats sensibles restent réservés à l'administrateur. La configuration commune des pauses est partagée car les postes employés en ont besoin pour appliquer les durées autorisées. Les collections inconnues sont refusées par défaut.
 
-Cette route est strictement en lecture seule. Elle ne réalise aucun import, ne modifie aucune donnée D1 et ne remplace pas encore les lectures/écritures localStorage du frontend. Les mutations métier, la validation d'intégrité complète et les tests d'intégration Worker/D1 restent à faire avant toute connexion des écrans React.
+`src/services/cloudflareDataService.ts` fournit un client TypeScript read-only pour cette route. Il vérifie la forme de la réponse et traite explicitement les sessions expirées. Il reste non connecté à `App.tsx`.\n\nCette route est strictement en lecture seule. Elle ne réalise aucun import, ne modifie aucune donnée D1 et ne remplace pas encore les lectures/écritures localStorage du frontend. Les mutations métier, la validation d'intégrité complète et les tests d'intégration Worker/D1 restent à faire avant toute connexion des écrans React.
 
 ## API de permissions (préparation)
 
