@@ -12,6 +12,7 @@ Ce document décrit la cible de l'import Cloudflare. **Les routes d'import ne so
 6. L'import se fait par petits lots indépendants. Chaque lot et son reçu d'idempotence sont écrits dans la même transaction D1. Une reprise renvoie le même lot : si son reçu et son empreinte correspondent, le serveur répond « déjà importé » sans réécrire.
 7. Le navigateur conserve la sauvegarde source. Après interruption, l'administrateur sélectionne de nouveau le même fichier ; le serveur retourne les lots déjà confirmés et seuls les lots manquants sont renvoyés.
 8. Le lot ne passe à completed qu'après confirmation de tous les lots du manifeste et vérification des comptes et enregistrements attendus.
+9. Tant qu'un lot est `running` ou `failed`, le bootstrap métier renvoie `503 migration_in_progress` : aucun poste ne peut lire un état partiel. L'accès reprend uniquement après reprise complète ou rollback vérifié.
 9. L'import n'efface jamais le localStorage. Le basculement du frontend ne sera envisagé qu'après vérification de la cohérence du bootstrap Cloudflare et des données sur plusieurs sessions/appareils.
 
 ## Cycle cible
@@ -30,7 +31,7 @@ Ce document décrit la cible de l'import Cloudflare. **Les routes d'import ne so
 - migration_import_state conserve le manifeste attendu, le mapping des identifiants et la paire d'administrateur confirmée.
 - migration_import_chunks conserve un reçu durable par lot : clé, empreinte, nombre de lignes et date d'import.
 
-Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'authentification administrateur, l'origine, les limites de taille, les digests, le manifeste et les collisions à chaque étape.
+Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'authentification administrateur, l'origine, les limites de taille, les digests, le manifeste et les collisions à chaque étape. Le bootstrap bloque désormais les lectures pendant un import `running` ou `failed`, afin qu'aucun client ne voie un état partiel.
 
 ## Collections et cas spéciaux
 
