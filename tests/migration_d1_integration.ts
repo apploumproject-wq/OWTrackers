@@ -749,6 +749,20 @@ async function main() {
   const completedTreatmentReplay = await api("/api/shift/complete", "POST", completeTreatmentBody, importedEmployeeCookie);
   assert.equal(completedTreatmentReplay.response.status, 200, JSON.stringify(completedTreatmentReplay.data));
   assert.equal(completedTreatmentReplay.data.replayed, true);
+  const reviewQualityBody = {
+    operationId: "operation-admin-review-quality-001",
+    qualityRecordId: completedTreatment.data.qualityRecord.id,
+    status: "valide_observation",
+    criteriaResults: [],
+    observations: "Dossier contrôlé, remarque mineure.",
+  };
+  const reviewedQuality = await api("/api/quality-controls/review", "POST", reviewQualityBody, cookie);
+  assert.equal(reviewedQuality.response.status, 200, JSON.stringify(reviewedQuality.data));
+  assert.equal(reviewedQuality.data.qualityRecord.status, "valide_observation");
+  assert.equal(reviewedQuality.data.activity.status, "valide");
+  const reviewedQualityReplay = await api("/api/quality-controls/review", "POST", reviewQualityBody, cookie);
+  assert.equal(reviewedQualityReplay.response.status, 200, JSON.stringify(reviewedQualityReplay.data));
+  assert.equal(reviewedQualityReplay.data.replayed, true);
   const absentAfterTreatment = await api("/api/shift/transition", "POST", {
     operationId: "operation-imported-employee-absent-after-treatment-001",
     status: "absent",
