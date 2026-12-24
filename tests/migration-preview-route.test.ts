@@ -51,8 +51,10 @@ test("server migration preview reports account matches without writing or replac
         { id: "local-admin", username: "oldadmin", email: "oldadmin@example.test", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
         { id: "local-agent", username: "agent.one", matricule: "AG-001", email: "one@example.test", fullName: "Agent One", role: "employee", isPrimaryAdmin: false, passwordHash: "c".repeat(32) + "$" + "d".repeat(64) },
       ],
+      owtrackers_teams_v2: [{ id: "team-1", name: "Team 1", supervisorId: "local-admin" }],
+      owtrackers_schedules_v2: [{ id: "schedule-1", userId: "local-agent", teamId: "team-1" }],
     },
-    summary: { keyCount: 1, recordCount: 2, jsonBytes: 1000 },
+    summary: { keyCount: 3, recordCount: 4, jsonBytes: 1000 },
   };
   const request = new Request("https://owtrackers.example/api/migration/preview", {
     method: "POST",
@@ -86,4 +88,7 @@ test("server migration preview reports account matches without writing or replac
   assert.equal(body.accountReconciliation.items[1].targetUserId, "cloud-agent");
   assert.equal(body.accountReconciliation.items[1].status, "match_existing");
   assert.equal(body.accountReconciliation.items[1].passwordStrategy, "preserve_destination");
+  assert.equal(body.remappingPlan.valid, true, JSON.stringify(body.remappingPlan.issues));
+  assert.equal(body.remappingPlan.remappedUserCount, 2);
+  assert.equal(body.remappingPlan.primaryAdminMappingRequiresConfirmation, true);
 });
