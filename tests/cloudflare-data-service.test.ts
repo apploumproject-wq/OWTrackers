@@ -361,3 +361,40 @@ test("generic action client rejects invalid operation IDs and malformed response
     globalThis.fetch = originalFetch;
   }
 });
+
+test("planning client exposes manual row, day count and access mutations", async () => {
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    await cloudflareDataService.savePlanningManualRow("operation-planning-row-client-0001", {
+      weekStartYmd: "2026-12-21",
+      dateYmd: "2026-12-22",
+      slotIndex: 0,
+      matricule: "EMP-001",
+      employeeName: "Employee One",
+      startTime: "09:00",
+      endTime: "17:00",
+      motif: "Remplacement",
+      remplacant: "",
+    });
+    await cloudflareDataService.addPlanningDayRow("operation-planning-add-client-0001", "2026-12-22");
+    await cloudflareDataService.deletePlanningManualRow("operation-planning-delete-client-0001", "2026-12-22", 10);
+    await cloudflareDataService.setPlanningAccess("operation-planning-access-client-0001", "employee-1", true);
+    assert.deepEqual(requests.map((request) => request.url), [
+      "/api/planning/manual-row",
+      "/api/planning/day-row/add",
+      "/api/planning/manual-row/delete",
+      "/api/planning/access",
+    ]);
+    assert.equal(requests[1].body.dateYmd, "2026-12-22");
+    assert.equal(requests[2].body.slotIndex, 10);
+    assert.equal(requests[3].body.authorized, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
