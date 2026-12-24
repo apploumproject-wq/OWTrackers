@@ -581,6 +581,23 @@ export default {
         if (!report || report.errors.length) return json({ error: "invalid_backup_envelope_or_keys" }, 400);
         if (!backup || typeof backup !== "object" || Array.isArray(backup)) return json({ error: "invalid_backup" }, 400);
         const backupObject = backup as Record<string, unknown>;
+        const sourceDigest = await sha256(JSON.stringify(backup));
+        if (typeof body.sourceDigest !== "string" || body.sourceDigest !== sourceDigest) {
+          return json({ error: "source_digest_mismatch" }, 409);
+        }
+        const existingBatch = await env.DB.prepare(
+          "SELECT id, status FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back' LIMIT 1"
+        ).bind(sourceDigest).first<{ id: string; status: string }>();
+        if (existingBatch) {
+          if (!["running", "failed", "completed"].includes(existingBatch.status)) {
+            return json({ error: "invalid_existing_migration_status" }, 409);
+          }
+          return json({
+            batchId: existingBatch.id,
+            status: existingBatch.status,
+            resumed: true,
+          });
+        }
         const entries = backupObject.entries as Record<string, unknown>;
         const sourceAccounts = Array.isArray(entries.owtrackers_accounts_v2)
           ? entries.owtrackers_accounts_v2.filter((item): item is SourceMigrationAccount =>
@@ -638,10 +655,6 @@ export default {
           targetIds.add(target);
         }
 
-        const sourceDigest = await sha256(JSON.stringify(backup));
-        if (typeof body.sourceDigest !== "string" || body.sourceDigest !== sourceDigest) {
-          return json({ error: "source_digest_mismatch" }, 409);
-        }
         const remapping = remapMigrationUserIds(entries, userMapping);
         if (!remapping.valid) return json({ error: "user_remapping_invalid", issues: remapping.issues }, 409);
         const relationshipReport = validateMigrationRelations(remapping.entries);
