@@ -5,7 +5,7 @@ import { buildAccountReconciliationPlan, type DestinationMigrationAccount, type 
 import { remapMigrationUserIds } from "./migration-remap";
 import { buildMigrationImportPlan, type MigrationImportChunk } from "./migration-import-plan";
 import { buildMigrationImportManifest } from "./migration-import-manifest";
-import { acquireMigrationBatch } from "./migration-import-acquire";
+import { acquireMigrationBatch, type MigrationBatchAcquireResult } from "./migration-import-acquire";
 import { verifyMigrationChunk, type MigrationImportManifest } from "./migration-import-manifest";
 import { applyImportChunkIdempotently } from "./migration-import-write";
 import { finalizeMigrationBatch } from "./migration-import-finalize";
@@ -672,7 +672,7 @@ export default {
         const manifest = await buildMigrationImportManifest(plan, sourceDigest);
         const batchId = "mig_" + hex(crypto.getRandomValues(new Uint8Array(16)));
         const now = new Date().toISOString();
-        let acquired;
+        let acquired: MigrationBatchAcquireResult;
         try {
           acquired = await acquireMigrationBatch(env.DB, {
                     batchId,
@@ -708,7 +708,6 @@ export default {
             batchId: acquired.batchId,
             status: acquired.batchStatus,
             resumed: true,
-            manifest: acquired.batchStatus === "completed" ? undefined : undefined,
           });
         }
 
