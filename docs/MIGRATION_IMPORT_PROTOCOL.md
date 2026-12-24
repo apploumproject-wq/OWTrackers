@@ -50,22 +50,20 @@ Le schéma ne stocke pas le contenu des lots. Les routes vérifient l'authentifi
 - Les états de présence et activités sont indexés par utilisateur ; leurs suffixes de clé et champs propriétaires doivent correspondre après remappage.
 - Les objets globaux (admin_config, company_task_map, planning_day_counts) nécessitent une conversion explicite et réversible vers les collections du bootstrap. Ils ne doivent pas être sérialisés arbitrairement comme des lignes métier ordinaires.
 
-## Ce qui reste à faire avant l'import réel
+## État des tests et travaux restants
 
-- `cloudflare/worker/migration-import-plan.ts` fournit un convertisseur pur : il remappe les identités, sépare les comptes à créer des comptes existants, convertit les clés métier autorisées et construit des lots déterministes. Il n'effectue aucune écriture et conserve les hashes uniquement dans les objets internes destinés à l'insertion D1.
-- `cloudflare/worker/migration-import-manifest.ts` construit un manifeste déterministe contenant uniquement les clés de lots, les cibles, les IDs, les nombres et les empreintes SHA-256. Les contenus métier et les hashes de mots de passe ne sont pas stockés dans le manifeste.
-- `/api/migration/prepare` acquiert atomiquement le verrou et conserve le manifeste/mapping. `/api/migration/state` expose la progression sans les contenus. `/api/migration/chunk` vérifie chaque lot et son reçu idempotent avant de l'écrire.
-- `/api/migration/finalize` vérifie les reçus de tous les lots et effectue la transition vers `completed` dans une instruction SQL conditionnelle atomique.
-- `/api/migration/rollback` reconstruit le plan depuis le même fichier, compare les reçus et les lignes importées, refuse les références survivantes vers les nouveaux comptes et regroupe les suppressions exactes, l'audit et le statut `rolled_back` dans un seul `D1Database.batch()`.
-- Compléter et tester le convertisseur avec les vraies sauvegardes de référence, y compris les collections globales et les cas limites de relations.
-- Ajouter des tests d'intégration sur D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte, une finalisation incomplète et un rollback refusé après modification d'une ligne. Les tests actuels sont unitaires/HTTP mockés et un test SQLite exécute réellement le SQL de rollback pour vérifier l’atomicité, les lignes modifiées et les références survivantes. Ils ne remplacent pas encore ces essais sur D1 réel.
-- Vérifier le schéma et le bootstrap sur une base D1 de test.
-- Renforcer le test HTTP de rollback avec une base D1 de test afin de vérifier le refus atomique lorsque des lignes ont changé depuis l'import.
-- Construire l'interface d'import avec connexion administrateur Cloudflare, confirmation explicite, progression, reprise et retour arrière confirmé.
-- Ne basculer l'authentification principale React ni les écritures métier qu'après ces validations. Le panneau de migration est relié au service Cloudflare, mais `App.tsx` utilise encore le stockage local comme source active.
+- cloudflare/worker/migration-import-plan.ts fournit un convertisseur pur : il remappe les identités, sépare les comptes à créer des comptes existants, convertit les clés métier autorisées et construit des lots déterministes. Il n'effectue aucune écriture et conserve les hashes uniquement dans les objets internes destinés à l'insertion D1.
+- cloudflare/worker/migration-import-manifest.ts construit un manifeste déterministe contenant uniquement les clés de lots, les cibles, les IDs, les nombres et les empreintes SHA-256. Les contenus métier et les hashes de mots de passe ne sont pas stockés dans le manifeste.
+- /api/migration/prepare acquiert atomiquement le verrou et conserve le manifeste/mapping. /api/migration/state expose la progression sans les contenus. /api/migration/chunk vérifie chaque lot et son reçu idempotent avant de l'écrire.
+- /api/migration/finalize vérifie les reçus de tous les lots et effectue la transition vers completed dans une instruction SQL conditionnelle atomique.
+- /api/migration/rollback reconstruit le plan depuis le même fichier, compare les reçus et les lignes importées, refuse les références survivantes vers les nouveaux comptes et regroupe les suppressions exactes, l'audit et le statut rolled_back dans un seul D1Database.batch().
+- La CI exécute maintenant un scénario complet avec Wrangler et D1 local : initialisation de l'administrateur, prévisualisation, verrouillage, refus du bootstrap pendant l'import, refus d'une finalisation incomplète, insertion des lots, retry idempotent, reprise avec le mapping conservé dans D1, finalisation, rollback, vérification des données restaurées et réutilisation du même digest après rollback.
+- Le scénario D1 local réimporte ensuite les données, modifie volontairement une ligne avec le CLI D1 et vérifie que la route HTTP de rollback renvoie un conflit sans supprimer les autres lignes. Un test SQLite supplémentaire exécute directement le SQL de rollback et vérifie l'atomicité ainsi que les références survivantes.
+- Il reste à tester les sauvegardes réelles de référence et quelques cas de panne/collision supplémentaires, puis à effectuer un smoke test sur une base D1 distante de staging après création des ressources dans le compte Cloudflare dédié à OWTrackers. Ces tests locaux ne sont pas une preuve de déploiement distant.
+- Le panneau administrateur CloudflareMigrationPanel est intégré aux paramètres : connexion/initialisation Cloudflare, prévisualisation, confirmation explicite, import/reprise, progression et rollback confirmé.
+- La connexion principale React et les écritures métier ne sont pas encore basculées. App.tsx utilise encore le stockage local comme source active ; les mutations métier Cloudflare et leur autorisation opérationnelle restent à implémenter.
 
-Aucun import réel, déploiement Cloudflare ou changement de données n'est effectué par cette préparation.
-
+Aucun import réel dans le compte Cloudflare distant, déploiement Cloudflare ou changement de données de production n'a été effectué.
 ## Politique de rollback vérifié
 
 Le rollback ne doit jamais être un `DELETE` global par collection ni une suppression fondée uniquement sur le nom du lot.
