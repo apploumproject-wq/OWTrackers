@@ -1,6 +1,6 @@
 # Protocole d'import OWTrackers — conception et garde-fous
 
-Ce document décrit le protocole d'import Cloudflare. Le Worker possède maintenant les routes de prévisualisation, préparation, état, réception de lots et finalisation. La préparation crée uniquement le verrou et les métadonnées ; les lots ne sont écrits que lorsqu'un administrateur les envoie. Le parcours React n'est pas encore intégré et aucun import réel ni déploiement n'a été effectué.
+Ce document décrit le protocole d'import Cloudflare. Le Worker possède maintenant les routes de prévisualisation, préparation, état, réception de lots, finalisation et rollback vérifié. La préparation crée uniquement le verrou et les métadonnées ; les lots ne sont écrits que lorsqu'un administrateur les envoie. Le parcours React n'est pas encore intégré et aucun import réel ni déploiement n'a été effectué.
 
 ## Principes obligatoires
 
@@ -32,6 +32,7 @@ La protection SQL est complétée par une acquisition atomique du verrou : la pr
 - **Importer les données** : envoyer les lots dans un ordre fixe. Chaque lot vérifie son empreinte, son index, son nombre d'enregistrements et ses IDs attendus avant d'écrire.
 - **Reprendre** : `/api/migration/state` renvoie les reçus confirmés ; `/api/migration/chunk` n'accepte que les lots dont la clé, l'ordre, les IDs, le nombre et le digest correspondent au manifeste. Les lots utilisateurs doivent être reçus avant les lots qui peuvent les référencer. Un digest différent pour un lot déjà reçu est une erreur bloquante.
 - **Finaliser** : `/api/migration/finalize` effectue une transition SQL conditionnelle atomique. Chaque chunk attendu doit avoir exactement un reçu avec le digest et le nombre de lignes attendus ; aucun reçu supplémentaire n'est admis.
+- **Annuler** : `/api/migration/rollback` exige de nouveau le même fichier, reconstruit le manifeste et vérifie chaque reçu. Une assertion SQL volontairement conflictuelle fait échouer toute la transaction si un reçu ou une ligne importée manque ou a changé. Les suppressions exactes, le passage à `rolled_back` et l'audit sont regroupés dans un seul `D1Database.batch()`.
 
 ## Tables préparées
 
@@ -57,7 +58,7 @@ Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'aut
 - `cloudflare/worker/migration-import-write.ts` prépare les requêtes SQL d'un lot avec des `INSERT` stricts (aucun `UPDATE`, `REPLACE`, `UPSERT` ou `OR IGNORE`). Le reçu d'idempotence est la dernière requête du même `D1Database.batch()`, de sorte qu'une erreur d'insertion ne doit pas accuser réception du lot. Les collisions restent des erreurs, et le module refuse les cibles/collections non autorisées.
 - Compléter et tester ce plan de conversion avec les vraies sauvegardes de référence, puis le brancher aux routes d'import.
 - Ajouter des tests de routes pour l'état, la réception de chunks et la finalisation ; les tests de préparation, d'acquisition et de finalisation atomique sont déjà présents.
-- Ajouter des tests d'intégration D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte et une finalisation incomplète. Les tests unitaires actuels ne remplacent pas encore ces essais sur D1 réel.
+- Ajouter des tests d'intégration D1 simulant une interruption entre lots, un renvoi identique, un digest différent, une collision d'ID, une erreur de contrainte, une finalisation incomplète et un rollback refusé après modification d'une ligne. Les tests unitaires actuels ne remplacent pas encore ces essais sur D1 réel.
 - Vérifier le schéma et le bootstrap sur une base D1 de test.
 - Construire l'interface d'import avec confirmation explicite, progression et reprise.
 - Ne connecter l'authentification React ni les écritures métier qu'après ces validations.
