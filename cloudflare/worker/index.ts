@@ -3288,10 +3288,10 @@ export default {
         }
         const requestDigest = await digestDataMutationRequest([{
           employeeId,
-          startDate: body.startDate,
-          endDate: body.endDate,
-          startTime: body.startTime,
-          endTime: body.endTime,
+          startDate: body.startDate ?? null,
+          endDate: body.endDate ?? null,
+          startTime: body.startTime ?? null,
+          endTime: body.endTime ?? null,
           motif: body.motif ?? "",
           status: body.status ?? "en_attente",
         }]);
