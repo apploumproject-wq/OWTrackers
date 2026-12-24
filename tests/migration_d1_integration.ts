@@ -986,6 +986,29 @@ async function main() {
   }, importedEmployeeCookie);
   assert.equal(employeePlanningDeniedAgain.response.status, 403);
 
+  const scheduleBody = {
+    operationId: "operation-admin-schedule-save-001",
+    userId: importedEmployeeId,
+    plannedStart: "08:00",
+    plannedEnd: "16:30",
+    restDays: ["Samedi", "Dimanche"],
+    isCustom: true,
+    exceptionNote: "Horaire de test",
+  };
+  const savedSchedule = await api("/api/schedules/save", "POST", scheduleBody, cookie);
+  assert.equal(savedSchedule.response.status, 200, JSON.stringify(savedSchedule.data));
+  assert.equal(savedSchedule.data.schedule.plannedStart, "08:00");
+  assert.deepEqual(savedSchedule.data.schedule.restDays, ["Samedi", "Dimanche"]);
+  const savedScheduleReplay = await api("/api/schedules/save", "POST", scheduleBody, cookie);
+  assert.equal(savedScheduleReplay.response.status, 200, JSON.stringify(savedScheduleReplay.data));
+  assert.equal(savedScheduleReplay.data.replayed, true);
+  const deniedEmployeeScheduleEdit = await api("/api/schedules/save", "POST", {
+    ...scheduleBody,
+    operationId: "operation-employee-schedule-denied-001",
+    plannedStart: "09:00",
+  }, importedEmployeeCookie);
+  assert.equal(deniedEmployeeScheduleEdit.response.status, 403);
+
   const importedSupervisorLogin = await api("/api/auth/login", "POST", {
     identifier: "IMPORT-002",
     password: "2026-OWT-IMPORT-002",
