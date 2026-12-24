@@ -12,7 +12,7 @@ Cet inventaire est dérivé de `src/services/storageService.ts` sur la branche `
 | Accès planning | table `planning_access` | Route dédiée admin | Vérifier l'équivalence et les changements multi-postes |
 | Horaires | `app_records/schedules` | Création/mise à jour/suppression atomique via les routes de compte ; propriétaire dérivé du compte cible validé | Route autonome `saveEmployeeSchedule` (les affectations projet sont synchronisées par les routes de compte) |
 | Sorties | `app_records/outing_requests` | Lecture bootstrap/import seulement | Création employé et décision gestionnaire atomiques et auditées |
-| Présence / minuteries | `app_records/shift_states` | `POST /api/shift/transition` met à jour le statut, les ancrages, les métriques du compte et un reçu idempotent dans une transaction | Démarrage/édition/fin des minuteries ; création d'activité et contrôle qualité atomiques |
+| Présence / minuteries | `app_records/shift_states` | `POST /api/shift/transition` met à jour statut/ancrages/métriques ; `POST /api/shift/start-treatment` crée une minuterie à partir d'un projet assigné et d'un formulaire publié, avec snapshots serveur ; les deux sont idempotents et transactionnels | Démarrage/édition/fin des minuteries ; création d'activité et contrôle qualité atomiques |
 | Activités | `app_records/activities` | Lecture bootstrap/import seulement | Création immuable, déduplication, propriétaire et reprise réseau |
 | Qualité | `app_records/quality_records` | Lecture bootstrap/import seulement | Contrôle, validation et correction avec droits et audit |
 | Corrections | `app_records/correction_requests` | Lecture bootstrap/import seulement | Création employé, traitement gestionnaire et transitions permises |
@@ -56,9 +56,9 @@ La mutation générique actuelle est volontairement limitée aux dix collections
 
 ### Présence, activités et compteurs
 
-- `transitionServiceStatus` : `/api/shift/transition` dérive le propriétaire de la session, valide le statut depuis l'état D1 courant, recalcule la présence et les métriques du compte, et enregistre un reçu idempotent atomiquement. `startTreatmentSession`, `startPauseSession`, `startOutingSession` et `updateActiveTimerFields` restent à implémenter.
+- `transitionServiceStatus` : `/api/shift/transition` dérive le propriétaire de la session, valide le statut depuis l'état D1 courant, recalcule la présence et les métriques du compte, et enregistre un reçu idempotent. `startTreatmentSession` : `/api/shift/start-treatment` vérifie l'affectation active, lit la version publiée du projet côté serveur et fige les champs/entreprises/tâches dans le snapshot du timer. `startPauseSession`, `startOutingSession`, `updateActiveTimerFields` et `completeTimerSession` restent à implémenter.
 - `completeTimerSession` : opération composée particulièrement sensible : termine l'état de shift, ajoute une activité, met à jour les métriques du compte et peut créer un enregistrement qualité. Toutes les écritures doivent être atomiques et protégées par un `operationId` stable.
-- `syncAccountMetricsFromShift` : les métriques de statut/présence/productivité/pause sont maintenant calculées côté Worker pour les transitions de statut ; les compteurs de traitement seront mis à jour lors de la fin de minuterie.
+- `syncAccountMetricsFromShift` : les métriques de statut/présence/productivité/pause sont calculées côté Worker pour les transitions et le démarrage du traitement ; le compteur dossiers/productivité sera finalisé lors de la fin de minuterie.
 - `saveShiftState` et `saveActivitiesForUser` : helpers locaux de persistance ; ne doivent pas devenir des endpoints CRUD génériques.
 - `syncPendingActivitiesForUser` : déduplique localement les activités en attente ; la déduplication finale doit être garantie par une clé unique/operationId D1.
 
