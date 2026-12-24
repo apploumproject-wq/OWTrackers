@@ -726,12 +726,13 @@ export default {
           planningRow?.enabled,
         );
         const projectRows = parsedRows.filter((row) => row.collection === "projects").map((row) => row.value);
+        const projectScopeActor = { id: actor.id, role: actor.role as ScopeRole, teamId: actorTeamId };
         const accessibleProjectIds = resolveAccessibleProjectIds(
-          { id: actor.id, role: actor.role as ScopeRole, teamId: actorTeamId },
-          projectRows,
-          accounts,
-          teams,
+          projectScopeActor, projectRows, accounts, teams,
         );
+        const qualityProjectIds = actor.role === "supervisor"
+          ? resolveAccessibleProjectIds(projectScopeActor, projectRows, accounts, teams, true)
+          : accessibleProjectIds;
         const bootstrapActor: BootstrapActor = {
           id: actor.id,
           role: actor.role as ScopeRole,
@@ -739,6 +740,7 @@ export default {
           permissions: new Set(permissions),
           planningAllowed,
           accessibleProjectIds,
+          qualityProjectIds,
           accounts,
         };
 
