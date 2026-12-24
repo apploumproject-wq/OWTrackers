@@ -67,7 +67,7 @@ test("updates require the exact expected version and preserve server ownership",
   assert.equal(result.statements.length, 3);
   assert.match(captured[0].sql, /^UPDATE app_records/);
   assert.match(captured[0].sql, /updated_at = \?/);
-  assert.equal(captured[0].values[0], JSON.stringify({ id: "company-1", name: "Renamed" }));
+  assert.equal(captured[0].values[0], JSON.stringify(companyPayload("company-1", "Renamed")));
   assert.equal(captured[0].values[5], previous);
   assert.match(captured[1].sql, /changes\(\) = 0/);
   assert.equal(captured[2].values[2], "data.update");
@@ -109,9 +109,9 @@ test("employee and supervisor roles cannot use the global mutation endpoint", ()
 
 test("rejects stale versions, owned rows, duplicate targets and mismatched payload IDs", () => {
   const { db } = fakeDb();
-  const op = { operation: "update" as const, collection: "companies" as const, recordId: "company-1", payload: { id: "company-1" }, expectedUpdatedAt: previous };
-  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [op], new Map([["companies:company-1", existing({ id: "company-1" }, now)]]), now, ["aud-7"]), /DATA_RECORD_VERSION_CONFLICT/);
-  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [op], new Map([["companies:company-1", { ...existing({ id: "company-1" }), owner_user_id: "employee-1" }]]), now, ["aud-8"]), /DATA_RECORD_OWNER_MISMATCH/);
+  const op = { operation: "update" as const, collection: "companies" as const, recordId: "company-1", payload: companyPayload("company-1", "Updated"), expectedUpdatedAt: previous };
+  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [op], new Map([["companies:company-1", existing(companyPayload("company-1", "Old"), now)]]), now, ["aud-7"]), /DATA_RECORD_VERSION_CONFLICT/);
+  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [op], new Map([["companies:company-1", { ...existing(companyPayload("company-1", "Old")), owner_user_id: "employee-1" }]]), now, ["aud-8"]), /DATA_RECORD_OWNER_MISMATCH/);
   assert.throws(() => buildGlobalDataMutationStatements(db, admin, [op, op], new Map([["companies:company-1", existing({ id: "company-1" })]]), now, ["aud-9", "aud-10"]), /DUPLICATE_MUTATION_TARGET/);
   assert.throws(() => buildGlobalDataMutationStatements(db, admin, [{ ...op, payload: { id: "different" } }], new Map([["companies:company-1", existing({ id: "company-1" })]]), now, ["aud-11"]), /INVALID_MUTATION_RECORD_ID/);
 });
