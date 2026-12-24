@@ -68,7 +68,10 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
     }
   };
   const checkList = (value: unknown, allowed: Set<string>, path: string) => {
-    if (value === undefined) return;
+    if (value === undefined) {
+      issues.push({ code: "MISSING_RELATION_LIST", path });
+      return;
+    }
     if (!Array.isArray(value)) {
       issues.push({ code: "INVALID_RELATION_LIST", path });
       return;
