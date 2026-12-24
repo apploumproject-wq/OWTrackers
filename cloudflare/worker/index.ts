@@ -1,6 +1,7 @@
 import { canAccessPlanning, resolveEffectivePermissions } from "./access-control";
 import { filterBootstrapCollection, resolveAccessibleProjectIds, type BootstrapAccount, type BootstrapActor } from "./data-bootstrap";
 import { resolveDataScope, type ScopeRole, type ScopeTeam } from "./data-scope";
+import { buildAccountReconciliationPlan, type DestinationMigrationAccount, type SourceMigrationAccount } from "./migration-reconcile";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -427,6 +428,23 @@ export default {
         try { backup = JSON.parse(raw) as unknown; } catch { return json({ error: "invalid_json" }, 400); }
         const report = validateMigrationEnvelope(backup);
         if (!report) return json({ error: "invalid_backup_envelope_or_keys" }, 400);
+        const backupEntries = (backup as { entries: Record<string, unknown> }).entries;
+        const sourceAccounts = Array.isArray(backupEntries.owtrackers_accounts_v2)
+          ? backupEntries.owtrackers_accounts_v2.filter((item): item is SourceMigrationAccount =>
+              Boolean(item) && typeof item === "object" && !Array.isArray(item))
+          : [];
+        const destinationRows = await env.DB.prepare(
+          "SELECT id, username, matricule, email, role, is_primary_admin FROM users"
+        ).all<Record<string, unknown>>();
+        const destinationAccounts: DestinationMigrationAccount[] = (destinationRows.results ?? []).map((row) => ({
+          id: String(row.id),
+          username: typeof row.username === "string" ? row.username : null,
+          matricule: typeof row.matricule === "string" ? row.matricule : null,
+          email: typeof row.email === "string" ? row.email : null,
+          role: String(row.role),
+          isPrimaryAdmin: row.is_primary_admin === 1,
+        }));
+        const accountReconciliation = buildAccountReconciliationPlan(sourceAccounts, destinationAccounts);
         const digest = await sha256(raw);
         return json({
           previewOnly: true,
@@ -434,7 +452,8 @@ export default {
           digest,
           ...report,
           valid: report.errors.length === 0,
-          warnings: ["SERVER_PREVIEW_ONLY", "ACCOUNT_RECONCILIATION_REQUIRED_BEFORE_IMPORT"],
+          accountReconciliation,
+          warnings: ["SERVER_PREVIEW_ONLY", "PRIMARY_ADMIN_CONFIRMATION_REQUIRED", "NO_DATA_WRITTEN"],
         });
       }
 
