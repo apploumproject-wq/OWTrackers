@@ -829,14 +829,29 @@ export default {
             if (!usersReady) return json({ error: "user_chunks_required_first" }, 409);
           }
         }
-        const result = await applyImportChunkIdempotently(
-          env.DB,
-          batchId,
-          chunk,
-          expected.contentDigest,
-          state.started_by,
-          new Date().toISOString(),
-        );
+        let result;
+        try {
+          result = await applyImportChunkIdempotently(
+            env.DB,
+            batchId,
+            chunk,
+            expected.contentDigest,
+            state.started_by,
+            new Date().toISOString(),
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "";
+          if (message === "CHUNK_RECEIPT_CONFLICT") {
+            return json({ error: "chunk_receipt_conflict" }, 409);
+          }
+          if (message === "IMPORT_BATCH_NOT_ACTIVE") {
+            return json({ error: "migration_not_resumable" }, 409);
+          }
+          if (/constraint failed|unique constraint|foreign key constraint/i.test(message)) {
+            return json({ error: "import_record_conflict" }, 409);
+          }
+          throw error;
+        }
         return json({ batchId, chunkKey: chunk.chunkKey, status: result });
       }
 
