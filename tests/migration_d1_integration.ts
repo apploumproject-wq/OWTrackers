@@ -228,6 +228,108 @@ async function main() {
   assert.equal(missingReference.response.status, 409);
   assert.equal(missingReference.data.error, "data_mutation_conflict");
 
+  const createdTask = await api("/api/data/mutations", "POST", {
+    operationId: "operation-create-task-0001",
+    operations: [{
+      operation: "create",
+      collection: "tasks",
+      recordId: "task-2",
+      payload: { id: "task-2", name: "Temporary Task", archived: false, createdAt: "2026-12-24T12:00:00.000Z" },
+    }],
+  }, cookie);
+  assert.equal(createdTask.response.status, 200, JSON.stringify(createdTask.data));
+  const taskVersion = createdTask.data.results[0].updatedAt as string;
+
+  const missingTaskMap = await api("/api/data/mutations", "POST", {
+    operationId: "operation-missing-task-map-0001",
+    operations: [{
+      operation: "create",
+      collection: "company_task_map",
+      recordId: "company-2",
+      payload: { id: "company-2", taskIds: ["missing-task"] },
+    }],
+  }, cookie);
+  assert.equal(missingTaskMap.response.status, 409);
+
+  const createdTaskMap = await api("/api/data/mutations", "POST", {
+    operationId: "operation-create-task-map-0001",
+    operations: [{
+      operation: "create",
+      collection: "company_task_map",
+      recordId: "company-2",
+      payload: { id: "company-2", taskIds: ["task-2"] },
+    }],
+  }, cookie);
+  assert.equal(createdTaskMap.response.status, 200, JSON.stringify(createdTaskMap.data));
+  const taskMapVersion = createdTaskMap.data.results[0].updatedAt as string;
+
+  const createdReference = await api("/api/data/mutations", "POST", {
+    operationId: "operation-create-reference-0001",
+    operations: [{
+      operation: "create",
+      collection: "reference_times",
+      recordId: "reference-2",
+      payload: { id: "reference-2", companyId: "company-2", taskId: "task-2", referenceMinutes: 8 },
+    }],
+  }, cookie);
+  assert.equal(createdReference.response.status, 200, JSON.stringify(createdReference.data));
+  const referenceVersion = createdReference.data.results[0].updatedAt as string;
+
+  const blockedCompanyDelete = await api("/api/data/mutations", "POST", {
+    operationId: "operation-block-company-delete-0001",
+    operations: [{
+      operation: "delete",
+      collection: "companies",
+      recordId: "company-2",
+      expectedUpdatedAt: createVersion,
+    }],
+  }, cookie);
+  assert.equal(blockedCompanyDelete.response.status, 409);
+
+  const blockedTaskDelete = await api("/api/data/mutations", "POST", {
+    operationId: "operation-block-task-delete-0001",
+    operations: [{
+      operation: "delete",
+      collection: "tasks",
+      recordId: "task-2",
+      expectedUpdatedAt: taskVersion,
+    }],
+  }, cookie);
+  assert.equal(blockedTaskDelete.response.status, 409);
+
+  const deletedReference = await api("/api/data/mutations", "POST", {
+    operationId: "operation-delete-reference-0001",
+    operations: [{
+      operation: "delete",
+      collection: "reference_times",
+      recordId: "reference-2",
+      expectedUpdatedAt: referenceVersion,
+    }],
+  }, cookie);
+  assert.equal(deletedReference.response.status, 200, JSON.stringify(deletedReference.data));
+
+  const deletedTaskMap = await api("/api/data/mutations", "POST", {
+    operationId: "operation-delete-task-map-0001",
+    operations: [{
+      operation: "delete",
+      collection: "company_task_map",
+      recordId: "company-2",
+      expectedUpdatedAt: taskMapVersion,
+    }],
+  }, cookie);
+  assert.equal(deletedTaskMap.response.status, 200, JSON.stringify(deletedTaskMap.data));
+
+  const deletedTask = await api("/api/data/mutations", "POST", {
+    operationId: "operation-delete-task-0001",
+    operations: [{
+      operation: "delete",
+      collection: "tasks",
+      recordId: "task-2",
+      expectedUpdatedAt: taskVersion,
+    }],
+  }, cookie);
+  assert.equal(deletedTask.response.status, 200, JSON.stringify(deletedTask.data));
+
   const updatedCompany = await api("/api/data/mutations", "POST", {
     operationId: "operation-update-company-0001",
     operations: [{
