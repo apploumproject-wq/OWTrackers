@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import worker, { type Env } from "../cloudflare/worker/index";
+
+const token = "B".repeat(43);
+const sessionUser = {
+  id: "cloud-admin", username: "cloudadmin", username_normalized: "cloudadmin",
+  matricule: null, matricule_normalized: null, email: "admin@example.test",
+  email_normalized: "admin@example.test", full_name: "Cloud Admin", role: "admin",
+  account_status: "actif", is_primary_admin: 1, password_hash: "private", profile_json: "{}",
+};
+const destinationUsers = [
+  { id: "cloud-admin", username: "cloudadmin", matricule: null, email: "admin@example.test", role: "admin", is_primary_admin: 1 },
+  { id: "cloud-agent", username: "agent.one", matricule: "AG-001", email: "one@example.test", role: "employee", is_primary_admin: 0 },
+];
+
+class FakeStatement {
+  constructor(private readonly query: string) {}
+  bind(..._values: unknown[]): this { return this; }
+  async first<T>(): Promise<T | null> {
+    if (this.query.includes("FROM sessions s JOIN users u")) return sessionUser as T;
+    return null;
+  }
+  async all<T>(): Promise<{ results?: T[] }> {
+    if (this.query.includes("SELECT id, username, matricule, email, role, is_primary_admin FROM users")) {
+      return { results: destinationUsers as T[] };
+    }
+    return { results: [] };
+  }
+  async run(): Promise<{ success: boolean; meta?: { changes?: number } }> {
+    throw new Error("Migration preview must not write to D1");
+  }
+}
+
+function testEnv(): Env {
+  return {
+    APP_ORIGIN: "https://owtrackers.example",
+    DB: { prepare: (query: string) => new FakeStatement(query) },
+  } as unknown as Env;
+}
+
+test("server migration preview reports account matches without writing or replacing primary admin", async () => {
+  const backup = {
+    format: "owtrackers-local-backup",
+    version: 1,
+    app: "OWTrackers",
+    createdAt: "2026-12-24T10:00:00.000Z",
+    sourceOrigin: "https://old-owtrackers.example",
+    entries: {
+      owtrackers_accounts_v2: [
+        { id: "local-admin", username: "oldadmin", email: "oldadmin@example.test", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
+        { id: "local-agent", username: "agent.one", matricule: "AG-001", email: "one@example.test", fullName: "Agent One", role: "employee", isPrimaryAdmin: false, passwordHash: "c".repeat(32) + "$" + "d".repeat(64) },
+      ],
+    },
+    summary: { keyCount: 1, recordCount: 2, jsonBytes: 1000 },
+  };
+  const request = new Request("https://owtrackers.example/api/migration/preview", {
+    method: "POST",
+    headers: {
+      origin: "https://owtrackers.example",
+      cookie: `__Host-owtrackers_session=${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(backup),
+  });
+  const response = await worker.fetch(request, testEnv());
+  assert.equal(response.status, 200);
+  const body = await response.json() as {
+    previewOnly: boolean;
+    writesPerformed: boolean;
+    accountReconciliation: {
+      safeToPrepare: boolean;
+      requiresPrimaryAdminConfirmation: boolean;
+      items: Array<{ sourceUserId: string; targetUserId?: string; status: string; passwordStrategy: string }>;
+    };
+  };
+  assert.equal(body.previewOnly, true);
+  assert.equal(body.writesPerformed, false);
+  assert.equal(body.accountReconciliation.safeToPrepare, false);
+  assert.equal(body.accountReconciliation.requiresPrimaryAdminConfirmation, true);
+  assert.equal(body.accountReconciliation.items[0].targetUserId, "cloud-admin");
+  assert.equal(body.accountReconciliation.items[0].status, "primary_admin_confirmation_required");
+  assert.equal(body.accountReconciliation.items[0].passwordStrategy, "preserve_destination");
+  assert.equal(body.accountReconciliation.items[1].targetUserId, "cloud-agent");
+  assert.equal(body.accountReconciliation.items[1].status, "match_existing");
+  assert.equal(body.accountReconciliation.items[1].passwordStrategy, "preserve_destination");
+});
