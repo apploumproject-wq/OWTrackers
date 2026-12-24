@@ -1,6 +1,7 @@
 export interface FinalizeStatement {
   bind(...values: unknown[]): FinalizeStatement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
   run(): Promise<{ success: boolean; meta?: { changes?: number } }>;
 }
 
