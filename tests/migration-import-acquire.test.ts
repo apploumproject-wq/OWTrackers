@@ -27,7 +27,8 @@ function fakeDb(existing: { id: string; status: string } | null = null) {
         bind(...args: unknown[]) { values = args; statements.push({ sql, values }); return statement; },
         async first<T>() {
           if (sql.includes("SELECT id, status FROM migration_batches WHERE source_digest")) {
-            return (existing ?? (created ? { id: request.batchId, status: "running" } : null)) as T | null;
+            const reusable = existing?.status === "rolled_back" ? null : existing;
+            return (reusable ?? (created ? { id: request.batchId, status: "running" } : null)) as T | null;
           }
           if (sql.includes("LEFT JOIN migration_import_state")) {
             return (created ? { id: request.batchId, status: "running", batch_id: request.batchId } : null) as T | null;
@@ -75,4 +76,12 @@ test("rejects a manifest whose source digest differs from the request", async ()
     /INVALID_MIGRATION_BATCH_REQUEST/,
   );
   assert.equal(fake.batchCalls, 0);
+});
+
+test("allows the same source digest after a verified rollback", async () => {
+  const fake = fakeDb({ id: "batch-rolled-back", status: "rolled_back" });
+  const result = await acquireMigrationBatch(fake.db, request);
+  assert.deepEqual(result, { status: "created", batchId: "batch-new" });
+  assert.equal(fake.batchCalls, 1);
+  assert.match(fake.statements[0].sql, /status <> 'rolled_back'/);
 });
