@@ -3167,7 +3167,7 @@ export default {
             outingRequest.status !== "en_attente") {
           return json({ error: "outing_request_not_pending" }, 409);
         }
-        if (actor.role !== "admin") {
+        if (actor.role === "supervisor") {
           let actorProfile: Record<string, unknown>;
           try {
             actorProfile = JSON.parse(actor.profile_json) as Record<string, unknown>;
