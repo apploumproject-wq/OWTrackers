@@ -723,6 +723,33 @@ async function main() {
   assert.equal(absentWhileTimerActive.response.status, 409);
   assert.equal(absentWhileTimerActive.data.error, "ACTIVE_TIMER_MUST_COMPLETE_FIRST");
 
+  const importedSupervisorLogin = await api("/api/auth/login", "POST", {
+    identifier: "IMPORT-002",
+    password: "2026-OWT-IMPORT-002",
+  });
+  assert.equal(importedSupervisorLogin.response.status, 200, JSON.stringify(importedSupervisorLogin.data));
+  const importedSupervisorCookieHeader = importedSupervisorLogin.response.headers.get("set-cookie");
+  assert.ok(importedSupervisorCookieHeader);
+  const importedSupervisorCookie = importedSupervisorCookieHeader.split(";")[0];
+  const startPauseBody = {
+    operationId: "operation-imported-supervisor-start-pause-001",
+    slot: "pause_matin",
+  };
+  const startedPause = await api("/api/shift/start-pause", "POST", startPauseBody, importedSupervisorCookie);
+  assert.equal(startedPause.response.status, 200, JSON.stringify(startedPause.data));
+  assert.equal(startedPause.data.shiftState.serviceStatus, "paused");
+  assert.equal(startedPause.data.shiftState.activeTimer.type, "pause");
+  assert.equal(startedPause.data.shiftState.activeTimer.allowedDurationMinutes, 20);
+  const startedPauseReplay = await api("/api/shift/start-pause", "POST", startPauseBody, importedSupervisorCookie);
+  assert.equal(startedPauseReplay.response.status, 200, JSON.stringify(startedPauseReplay.data));
+  assert.equal(startedPauseReplay.data.replayed, true);
+  const absentDuringPause = await api("/api/shift/transition", "POST", {
+    operationId: "operation-imported-supervisor-absent-during-pause-001",
+    status: "absent",
+  }, importedSupervisorCookie);
+  assert.equal(absentDuringPause.response.status, 409);
+  assert.equal(absentDuringPause.data.error, "ACTIVE_TIMER_MUST_COMPLETE_FIRST");
+
   console.log("Local D1 migration integration checks passed.");
 }
 
