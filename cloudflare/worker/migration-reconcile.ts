@@ -37,6 +37,7 @@ export interface AccountReconciliationItem {
 
 export interface AccountReconciliationPlan {
   safeToPrepare: boolean;
+  requiresPrimaryAdminConfirmation: boolean;
   sourceAccountCount: number;
   destinationAccountCount: number;
   primaryAdminTargetId?: string;
@@ -184,7 +185,8 @@ export function buildAccountReconciliationPlan(
   }
 
   return {
-    safeToPrepare: errors.length === 0 && items.every((item) => item.status !== "conflict"),
+    safeToPrepare: errors.length === 0 && items.every((item) => item.status === "match_existing" || item.status === "create_new"),
+    requiresPrimaryAdminConfirmation: items.some((item) => item.status === "primary_admin_confirmation_required"),
     sourceAccountCount: sourceAccounts.length,
     destinationAccountCount: destinationAccounts.length,
     ...(primaryTarget ? { primaryAdminTargetId: primaryTarget.id } : {}),
