@@ -91,9 +91,9 @@ test("deletes require the expected version and audit the exact prior payload", (
 test("manager cannot mutate global admin configuration", () => {
   const { db } = fakeDb();
   assert.throws(() => buildGlobalDataMutationStatements(db, manager, [{
-    operation: "update", collection: "admin_config", recordId: "global",
-    payload: { id: "global", companyName: "No" }, expectedUpdatedAt: previous,
-  }], new Map([["admin_config:global", existing({ id: "global" })]]), now, ["aud-4"]),
+    operation: "update", collection: "admin_config", recordId: "__global__",
+    payload: { id: "__global__", lunchBreakMinutes: 60, morningBreakMinutes: 15, afternoonBreakMinutes: 15, lateToleranceMinutes: 5 }, expectedUpdatedAt: previous,
+  }], new Map([["admin_config:__global__", existing({ id: "__global__", lunchBreakMinutes: 60, morningBreakMinutes: 15, afternoonBreakMinutes: 15, lateToleranceMinutes: 5 })]]), now, ["aud-4"]),
   /FORBIDDEN_ADMIN_CONFIG_MUTATION/);
 });
 
