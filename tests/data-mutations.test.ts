@@ -164,12 +164,12 @@ test("accepts valid payloads for every supported global collection", () => {
     { operation: "create" as const, collection: "objectives" as const, recordId: "objective-1", payload: { id: "objective-1", scopeType: "employee", scopeId: "employee-1", companyId: "all", taskId: "all", period: "jour", targetDossiers: 10 } },
     { operation: "create" as const, collection: "quality_criteria" as const, recordId: "criterion-1", payload: { id: "criterion-1", label: "Quality", active: true } },
     { operation: "create" as const, collection: "admin_config" as const, recordId: "__global__", payload: { id: "__global__", lunchBreakMinutes: 60, morningBreakMinutes: 20, afternoonBreakMinutes: 20, lateToleranceMinutes: 5 } },
-    { operation: "create" as const, collection: "form_templates" as const, recordId: "template-1", payload: { id: "template-1", name: "Template", description: "", isPredefined: false, fields: [], createdAt: now, updatedAt: now, createdByName: "Admin" } },
+    { operation: "create" as const, collection: "form_templates" as const, recordId: "template-1", payload: { id: "template-1", name: "Template", description: "", isPredefined: false, fields: [{ id: "field-1", label: "Short text", type: "short_text", required: true, order: 0, active: true }], createdAt: now, updatedAt: now, createdByName: "Admin" } },
     { operation: "create" as const, collection: "projects" as const, recordId: "project-1", payload: {
       id: "project-1", name: "Project", code: "PRJ-001", description: "", active: true,
       assignedTeamIds: [], addedEmployeeIds: [], excludedEmployeeIds: [],
       currentFormVersionId: "form-1", currentFormVersionNumber: 1,
-      formVersions: [{ id: "form-1", projectId: "project-1", versionNumber: 1, fields: [], publishedAt: now, publishedById: "admin-1", publishedByName: "Admin" }],
+      formVersions: [{ id: "form-1", projectId: "project-1", versionNumber: 1, fields: [{ id: "field-1", label: "Short text", type: "short_text", required: true, order: 0, active: true }], publishedAt: now, publishedById: "admin-1", publishedByName: "Admin" }],
       createdAt: now, createdByName: "Admin", updatedAt: now, companies: [], tasks: [],
     } },
   ];
@@ -181,4 +181,27 @@ test("accepts valid payloads for every supported global collection", () => {
     db, admin, operations, existingRecords, now, operations.map((_, index) => "aud-valid-" + index),
   );
   assert.equal(result.results.length, 10);
+});
+
+test("rejects unsupported form field types and mismatched current project form versions", () => {
+  const { db } = fakeDb();
+  const template = {
+    id: "template-2", name: "Template", description: "", isPredefined: false,
+    fields: [{ id: "field-1", label: "Bad type", type: "text", required: true, order: 0, active: true }],
+    createdAt: now, updatedAt: now, createdByName: "Admin",
+  };
+  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [{
+    operation: "create", collection: "form_templates", recordId: "template-2", payload: template,
+  }], new Map([["form_templates:template-2", null]]), now, ["aud-invalid-field"]), /INVALID_COLLECTION_PAYLOAD/);
+
+  const project = {
+    id: "project-2", name: "Project", code: "PRJ-002", description: "", active: true,
+    assignedTeamIds: [], addedEmployeeIds: [], excludedEmployeeIds: [],
+    currentFormVersionId: "missing-version", currentFormVersionNumber: 1,
+    formVersions: [{ id: "form-2", projectId: "project-2", versionNumber: 1, fields: [], publishedAt: now, publishedById: "admin-1", publishedByName: "Admin" }],
+    createdAt: now, createdByName: "Admin", updatedAt: now,
+  };
+  assert.throws(() => buildGlobalDataMutationStatements(db, admin, [{
+    operation: "create", collection: "projects", recordId: "project-2", payload: project,
+  }], new Map([["projects:project-2", null]]), now, ["aud-invalid-version"]), /INVALID_COLLECTION_PAYLOAD/);
 });
