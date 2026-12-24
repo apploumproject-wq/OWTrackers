@@ -39,7 +39,7 @@ test("app record chunk writes use INSERT-only statements and append an idempoten
   assert.equal(captured[0].values[1], "company-1");
   assert.equal(captured[1].values[1], base.chunkKey);
   assert.equal(captured[1].values[2], digest);
-  assert.ok(captured.every(({ sql }) => !/UPDATE|REPLACE|ON CONFLICT|OR IGNORE/i.test(sql)));
+  assert.ok(captured.every(({ sql }) => !/\bUPDATE\b|\bREPLACE\b|\bON\s+CONFLICT\b|\bOR\s+IGNORE\b/i.test(sql)));
 });
 
 test("new-user writes never import the primary administrator", () => {
