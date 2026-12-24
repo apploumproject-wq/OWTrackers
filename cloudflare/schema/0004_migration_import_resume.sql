@@ -3,8 +3,11 @@
 -- The browser retains the source file and can resend only chunks not yet acknowledged.
 
 ALTER TABLE migration_batches ADD COLUMN source_digest TEXT;
+-- A rolled-back import may be retried from the same unchanged backup.
+-- Keep the digest unique while a batch is active, failed, or completed.
 CREATE UNIQUE INDEX IF NOT EXISTS migration_batches_source_digest_uq
-  ON migration_batches(source_digest) WHERE source_digest IS NOT NULL;
+  ON migration_batches(source_digest)
+  WHERE source_digest IS NOT NULL AND status <> 'rolled_back';
 
 CREATE TABLE IF NOT EXISTS migration_import_state (
   batch_id TEXT PRIMARY KEY REFERENCES migration_batches(id) ON DELETE CASCADE,
