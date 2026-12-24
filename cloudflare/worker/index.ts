@@ -3491,12 +3491,12 @@ export default {
         }
         const requestDigest = await digestDataMutationRequest([{
           leaveId,
-          startDate: body.startDate,
-          endDate: body.endDate,
-          startTime: body.startTime,
-          endTime: body.endTime,
-          motif: body.motif ?? "",
-          status: body.status ?? "",
+          startDate: body.startDate ?? null,
+          endDate: body.endDate ?? null,
+          startTime: body.startTime ?? null,
+          endTime: body.endTime ?? null,
+          motif: body.motif === undefined ? null : body.motif,
+          status: body.status ?? null,
         }]);
         const previousReceipt = await env.DB.prepare(
           "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
@@ -4329,10 +4329,7 @@ export default {
       return json({ error: "not_found" }, 404);
     } catch (error) {
       console.error("OWTrackers Worker request failed", error);
-      return json({
-        error: "internal_error",
-        detail: error instanceof Error ? error.message : String(error),
-      }, 500);
+      return json({ error: "internal_error" }, 500);
     }
   },
 };
