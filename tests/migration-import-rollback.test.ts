@@ -45,7 +45,7 @@ function fakeDb(status = "running") {
 
 test("rollback uses one atomic batch, exact row predicates and a duplicate-key assertion", async () => {
   const fake = fakeDb();
-  const result = await rollbackMigrationBatch(fake.db, "batch-1", "admin-1", receipts, records, "2026-12-24T11:00:00.000Z");
+  const result = await rollbackMigrationBatch(fake.db, "batch-1", "importer-1", "rollback-admin", receipts, records, "2026-12-24T11:00:00.000Z");
   assert.deepEqual(result, { status: "rolled_back", alreadyRolledBack: false });
   assert.equal(fake.batchCalls, 1);
   assert.match(fake.statements.find((item) => item.sql.startsWith("INSERT INTO migration_batches"))?.sql ?? "", /^INSERT INTO migration_batches/);
@@ -64,11 +64,11 @@ test("rollback refuses invalid timestamps, receipt digests and mismatched record
     /INVALID_MIGRATION_ROLLBACK_REQUEST/,
   );
   await assert.rejects(
-    rollbackMigrationBatch(fake.db, "batch-1", "admin-1", [{ ...receipts[0], received_digest: "bad" }], records, "2026-12-24T11:00:00.000Z"),
+    rollbackMigrationBatch(fake.db, "batch-1", "importer-1", "rollback-admin", [{ ...receipts[0], received_digest: "bad" }], records, "2026-12-24T11:00:00.000Z"),
     /INVALID_MIGRATION_ROLLBACK_RECEIPTS/,
   );
   await assert.rejects(
-    rollbackMigrationBatch(fake.db, "batch-1", "admin-1", [{ ...receipts[0], record_count: 2 }], records, "2026-12-24T11:00:00.000Z"),
+    rollbackMigrationBatch(fake.db, "batch-1", "importer-1", "rollback-admin", [{ ...receipts[0], record_count: 2 }], records, "2026-12-24T11:00:00.000Z"),
     /MIGRATION_ROLLBACK_RECORD_COUNT_MISMATCH/,
   );
   assert.equal(fake.batchCalls, 0);
@@ -76,11 +76,11 @@ test("rollback refuses invalid timestamps, receipt digests and mismatched record
 
 test("rollback does not mutate a missing or already rolled-back batch", async () => {
   const missing = fakeDb("rolled_back");
-  const result = await rollbackMigrationBatch(missing.db, "batch-1", "admin-1", receipts, records, "2026-12-24T11:00:00.000Z");
+  const result = await rollbackMigrationBatch(missing.db, "batch-1", "importer-1", "rollback-admin", receipts, records, "2026-12-24T11:00:00.000Z");
   assert.deepEqual(result, { status: "rolled_back", alreadyRolledBack: true });
   assert.equal(missing.batchCalls, 0);
   const preview = fakeDb("preview");
-  const blocked = await rollbackMigrationBatch(preview.db, "batch-1", "admin-1", [], [], "2026-12-24T11:00:00.000Z");
+  const blocked = await rollbackMigrationBatch(preview.db, "batch-1", "importer-1", "rollback-admin", [], [], "2026-12-24T11:00:00.000Z");
   assert.deepEqual(blocked, { status: "not_rollbackable", batchStatus: "preview" });
   assert.equal(preview.batchCalls, 0);
 });
