@@ -14,7 +14,7 @@ import { stableJson } from "./migration-import-manifest";
 import { validateMigrationRelations } from "./migration-relations";
 import { hasBlockingMigration } from "./migration-write-guard";
 import { buildGlobalDataMutationStatements, type DataMutationRequest, type ExistingDataMutationRecord } from "./data-mutations";
-import { digestDataMutationRequest, isValidDataMutationOperationId, keyedMutationFingerprint } from "./data-mutation-idempotency";
+import { digestDataMutationRequest, isValidDataMutationOperationId, saltedMutationFingerprint } from "./data-mutation-idempotency";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -1118,7 +1118,7 @@ export default {
             dailyTargetDossiers: typeof profileInput.dailyTargetDossiers === "number" && Number.isFinite(profileInput.dailyTargetDossiers)
               ? Math.max(0, Math.min(100000, Math.floor(profileInput.dailyTargetDossiers))) : null,
           };
-          const passwordFingerprint = await keyedMutationFingerprint(env.SESSION_SECRET, password);
+          const passwordFingerprint = await saltedMutationFingerprint(password, `${actor.id}:${operationId}:user-create`);
           const requestDigest = await digestDataMutationRequest([{
             username: username || null, matricule: matricule || null, fullName,
             email: email || null, role, profile: profileDigest, passwordFingerprint,
