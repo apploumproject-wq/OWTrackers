@@ -591,8 +591,8 @@ export default {
           return json({ error: "source_digest_mismatch" }, 409);
         }
         const existingBatch = await env.DB.prepare(
-          "SELECT id, status FROM migration_batches WHERE source_digest = ? AND status <> 'rolled_back' LIMIT 1"
-        ).bind(sourceDigest).first<{ id: string; status: string }>();
+          "SELECT b.id, b.status, s.batch_id FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.source_digest = ? AND b.status <> 'rolled_back' LIMIT 1"
+        ).bind(sourceDigest).first<{ id: string; status: string; batch_id: string }>();
         if (existingBatch) {
           if (!["running", "failed", "completed"].includes(existingBatch.status)) {
             return json({ error: "invalid_existing_migration_status" }, 409);
