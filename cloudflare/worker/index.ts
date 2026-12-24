@@ -17,7 +17,7 @@ import { buildGlobalDataMutationStatements, type DataMutationRequest, type Exist
 import { digestDataMutationRequest, isValidDataMutationOperationId, saltedMutationFingerprint } from "./data-mutation-idempotency";
 import { buildUserProjectAssignmentStatements, type UserProjectAssignmentRow } from "./user-project-assignments";
 import { buildExcelUserImportPlan, type ExcelUserImportRow, type ExistingImportUser } from "./user-import";
-import { computeLivePresenceSeconds, createEmptyShiftState, parseShiftStatePayload, transitionShiftStatus, type ShiftStateForTransition } from "./shift-state";
+import { applyActiveTimerPatch, computeLivePresenceSeconds, createEmptyShiftState, parseShiftStatePayload, transitionShiftStatus, type ShiftStateForTransition } from "./shift-state";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -2629,6 +2629,124 @@ export default {
           if (results.some((result) => Boolean(result && typeof result === "object" &&
               "success" in result && (result as { success?: unknown }).success === false))) {
             throw new Error("START_OUTING_BATCH_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "shift_state_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/shift/update-active") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const patch = body.patch;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!patch || typeof patch !== "object" || Array.isArray(patch)) return json({ error: "invalid_timer_patch" }, 400);
+        const requestDigest = await digestDataMutationRequest([{ action: "update-active-timer", patch }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const shiftRow = await env.DB.prepare(
+          "SELECT payload, updated_at FROM app_records WHERE collection = 'shift_states' AND record_id = ? AND owner_user_id = ?"
+        ).bind(actor.id, actor.id).first<{ payload: string; updated_at: string }>();
+        if (!shiftRow) return json({ error: "active_timer_not_found" }, 409);
+        let currentShift: ShiftStateForTransition;
+        try {
+          currentShift = parseShiftStatePayload(shiftRow.payload, actor.id);
+        } catch {
+          return json({ error: "invalid_shift_state" }, 500);
+        }
+        let updatedShift: ShiftStateForTransition;
+        try {
+          updatedShift = applyActiveTimerPatch(currentShift, patch as Record<string, unknown>);
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "";
+          return json({ error: code || "invalid_timer_patch" }, 400);
+        }
+        const previousUserUpdatedAt = Date.parse(actor.updated_at);
+        const previousShiftUpdatedAt = Date.parse(shiftRow.updated_at);
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousUserUpdatedAt) ? previousUserUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousShiftUpdatedAt) ? previousShiftUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const responseBody = { shiftState: updatedShift };
+        const statements: D1Statement[] = [
+          env.DB.prepare(`
+            INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by)
+            SELECT 'shift_states', ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?)
+              AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))
+            ON CONFLICT(collection, record_id) DO UPDATE SET
+              payload = excluded.payload, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+            WHERE app_records.owner_user_id = excluded.owner_user_id
+              AND app_records.updated_at = ?
+              AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))
+          `).bind(actor.id, actor.id, JSON.stringify(updatedShift), now, now, actor.id,
+            actor.id, actor.updated_at, shiftRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("UPDATE_ACTIVE_TIMER_BATCH_FAILED");
           }
         } catch (error) {
           const committedReceipt = await env.DB.prepare(
