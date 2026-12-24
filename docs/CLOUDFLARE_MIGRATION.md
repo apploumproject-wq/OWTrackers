@@ -53,13 +53,13 @@ Le module `src/services/localMigrationBackup.ts` fournit maintenant une base d'e
 - Un écran de prévisualisation accepte une sauvegarde JSON locale (limite 50 Mo) et vérifie la version, les métadonnées, la liste blanche, les types de rubriques, les IDs en double, l'administrateur principal et plusieurs relations entre comptes, équipes, sociétés et tâches.
 - Les anomalies bloquantes et avertissements sont présentés séparément. La validation est strictement en lecture seule.
 
-L'export et la prévisualisation sont disponibles dans l'espace administrateur. L'import vers D1 reste désactivé ; la prévisualisation doit encore être confrontée à une sauvegarde réelle et à des tests de cas limites.
+L'export, la validation locale et le panneau CloudflareMigrationPanel sont disponibles dans l'espace administrateur. Le panneau dispose maintenant du parcours de prévisualisation, préparation, import par lots, reprise, finalisation et rollback confirmé. Ce parcours a été exécuté par la CI sur D1 local ; il n'a pas encore été utilisé sur une base distante ni sur une sauvegarde réelle de production.
 
 ## Prévalidation côté Worker
 
 Le Worker expose `POST /api/migration/preview`, réservé à une session administrateur et à une requête JSON de même origine. Le corps est limité à 50 Mio et les clés de sauvegarde sont contrôlées par liste blanche. Le serveur vérifie les types des principales rubriques, les identifiants des collections, le nombre d'administrateurs principaux et la cohérence du compteur d'enregistrements. Il retourne une empreinte SHA-256 de la sauvegarde pour identifier exactement le fichier contrôlé.
 
-Cette route est strictement en lecture seule : elle ne crée aucune ligne D1, ne modifie aucun compte et ne journalise aucune empreinte de mot de passe. Elle ne remplace pas encore la prévalidation locale et ne constitue pas une autorisation d'import. L'import restera désactivé jusqu'à la mise en place de la réconciliation des comptes, de la reprise idempotente des lots et des contrôles de relations complets côté serveur.
+Cette route reste strictement en lecture seule : elle ne crée aucune ligne D1, ne modifie aucun compte et ne journalise aucune empreinte de mot de passe. Elle est suivie de routes distinctes réservées à l'administrateur : `/api/migration/prepare`, `/api/migration/state`, `/api/migration/chunk`, `/api/migration/finalize` et `/api/migration/rollback`. La préparation conserve seulement un manifeste et les correspondances, jamais le fichier de sauvegarde. Les lots sont idempotents, la finalisation vérifie tous les reçus, et le rollback vérifie les lignes avant toute suppression. Le parcours est testé sur D1 local ; aucun import distant ni déploiement n'a été effectué.
 
 ## Étapes
 
@@ -71,9 +71,11 @@ Cette route est strictement en lecture seule : elle ne crée aucune ligne D1, ne
 
 ### Phase 2 — API et sécurité
 - [x] Fondation authentification, initialisation du premier administrateur, sessions et profil.
-- Import sécurisé des comptes locaux, puis gestion centralisée des utilisateurs, rôles et équipes.
-- Gestion centralisée des utilisateurs, rôles, équipes et permissions.
-- Validation serveur et journal d'audit.
+- [x] Import local contrôlé, réconcilié, reprenable et annulable sur D1 local (pas encore sur D1 distant).
+- [x] Gestion centralisée initiale des utilisateurs, rôles, équipes et permissions.
+- [x] Validation serveur et journal d'audit pour les routes couvertes.
+- [x] Première API de mutations globales avec versions attendues, validateurs de payload et reçus idempotents.
+- [ ] Mutations des workflows employé et des domaines métier restants.
 
 ### Phase 3 — Migration fonctionnelle par domaines
 - Référentiels : sociétés, tâches, temps de référence, objectifs.
