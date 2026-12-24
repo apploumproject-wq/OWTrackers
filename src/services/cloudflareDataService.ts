@@ -68,16 +68,28 @@ function isBootstrapResponse(value: unknown): value is CloudflareBootstrapRespon
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const result = value as Record<string, unknown>;
   if (result.schemaVersion !== 1 || !Array.isArray(result.permissions) ||
+      !result.permissions.every((permission) => typeof permission === "string") ||
       typeof result.canAccessPlanning !== "boolean" ||
-      !result.actor || typeof result.actor !== "object" ||
+      !result.actor || typeof result.actor !== "object" || Array.isArray(result.actor) ||
       !Array.isArray(result.users) ||
+      !result.users.every((user) => Boolean(user) && typeof user === "object" &&
+        !Array.isArray(user) && typeof (user as Record<string, unknown>).id === "string") ||
       !result.data || typeof result.data !== "object" || Array.isArray(result.data) ||
       !result.counts || typeof result.counts !== "object" || Array.isArray(result.counts)) return false;
-  if (typeof (result.actor as Record<string, unknown>).id !== "string") return false;
-  return Object.values(result.data as Record<string, unknown>).every(Array.isArray) &&
-    Object.values(result.counts as Record<string, unknown>).every(
-      (count) => typeof count === "number" && Number.isSafeInteger(count) && count >= 0,
-    );
+  if (typeof (result.actor as Record<string, unknown>).id !== "string" ||
+      typeof (result.actor as Record<string, unknown>).fullName !== "string" ||
+      !["admin", "manager", "supervisor", "employee"].includes(String((result.actor as Record<string, unknown>).role))) return false;
+  const data = result.data as Record<string, unknown>;
+  const counts = result.counts as Record<string, unknown>;
+  if (!Object.values(data).every(Array.isArray) ||
+      !Object.values(counts).every(
+        (count) => typeof count === "number" && Number.isSafeInteger(count) && count >= 0,
+      )) return false;
+  const dataKeys = Object.keys(data).sort();
+  const countKeys = Object.keys(counts).sort();
+  return dataKeys.length === countKeys.length &&
+    dataKeys.every((key, index) => key === countKeys[index] &&
+      (counts[key] as number) === (data[key] as unknown[]).length);
 }
 
 export const cloudflareDataService = {
