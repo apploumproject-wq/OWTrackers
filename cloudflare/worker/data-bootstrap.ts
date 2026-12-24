@@ -141,7 +141,11 @@ export function filterBootstrapCollection(
       });
 
     case "outing_requests":
-      return all ? rows : rows.filter((value) => ownerIsVisible(actor, object(value)?.userId));
+      if (all) return rows;
+      if (actor.role === "supervisor" && actor.permissions.has("approve:outings")) {
+        return rows.filter((value) => ownerIsVisible(actor, object(value)?.userId));
+      }
+      return rows.filter((value) => object(value)?.userId === actor.id);
 
     case "leaves":
       if (all) return rows;
