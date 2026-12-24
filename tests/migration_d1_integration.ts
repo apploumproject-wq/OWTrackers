@@ -193,7 +193,7 @@ async function main() {
       operation: "create",
       collection: "companies",
       recordId: "company-2",
-      payload: { id: "company-2", name: "Temporary Company" },
+      payload: { id: "company-2", name: "Temporary Company", archived: false, createdAt: "2026-12-24T12:00:00.000Z" },
     }],
   }, cookie);
   assert.equal(createdCompany.response.status, 200, JSON.stringify(createdCompany.data));
@@ -205,7 +205,7 @@ async function main() {
       operation: "update",
       collection: "companies",
       recordId: "company-2",
-      payload: { id: "company-2", name: "Updated Temporary Company" },
+      payload: { id: "company-2", name: "Updated Temporary Company", archived: false, createdAt: "2026-12-24T12:00:00.000Z" },
       expectedUpdatedAt: createVersion,
     }],
   }, cookie);
@@ -219,7 +219,7 @@ async function main() {
       operation: "update",
       collection: "companies",
       recordId: "company-2",
-      payload: { id: "company-2", name: "Stale overwrite" },
+      payload: { id: "company-2", name: "Stale overwrite", archived: false, createdAt: "2026-12-24T12:00:00.000Z" },
       expectedUpdatedAt: createVersion,
     }],
   }, cookie);
