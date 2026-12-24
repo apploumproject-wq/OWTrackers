@@ -590,6 +590,39 @@ export default {
         if (typeof body.sourceDigest !== "string" || body.sourceDigest !== sourceDigest) {
           return json({ error: "source_digest_mismatch" }, 409);
         }
+        const respondWithExistingBatch = async (id: string, status: string) => {
+          const stored = await env.DB.prepare(
+            "SELECT user_mapping_json, manifest_json FROM migration_import_state WHERE batch_id = ?"
+          ).bind(id).first<{ user_mapping_json: string; manifest_json: string }>();
+          if (!stored) return json({ error: "migration_state_missing" }, 409);
+          let storedManifest: MigrationImportManifest;
+          let storedMapping: Record<string, string>;
+          try {
+            storedManifest = JSON.parse(stored.manifest_json) as MigrationImportManifest;
+            storedMapping = JSON.parse(stored.user_mapping_json) as Record<string, string>;
+          } catch {
+            return json({ error: "migration_state_invalid" }, 500);
+          }
+          if (!storedManifest || storedManifest.sourceDigest !== sourceDigest ||
+              !Array.isArray(storedManifest.chunks) || !storedMapping ||
+              typeof storedMapping !== "object" || Array.isArray(storedMapping) ||
+              Object.values(storedMapping).some((value) => typeof value !== "string")) {
+            return json({ error: "migration_state_invalid" }, 500);
+          }
+          const newUserTargetIds = [...new Set(
+            storedManifest.chunks.filter((item) => item.target === "users").flatMap((item) => item.recordIds),
+          )];
+          return json({
+            batchId: id,
+            status,
+            resumed: true,
+            sourceDigest,
+            totalRecordCount: storedManifest.totalRecordCount,
+            chunkCount: storedManifest.chunks.length,
+            userMapping: storedMapping,
+            newUserTargetIds,
+          });
+        };
         const existingBatch = await env.DB.prepare(
           "SELECT b.id, b.status, s.batch_id FROM migration_batches b JOIN migration_import_state s ON s.batch_id = b.id WHERE b.source_digest = ? AND b.status <> 'rolled_back' LIMIT 1"
         ).bind(sourceDigest).first<{ id: string; status: string; batch_id: string }>();
@@ -597,11 +630,7 @@ export default {
           if (!["running", "failed", "completed"].includes(existingBatch.status)) {
             return json({ error: "invalid_existing_migration_status" }, 409);
           }
-          return json({
-            batchId: existingBatch.id,
-            status: existingBatch.status,
-            resumed: true,
-          });
+          return respondWithExistingBatch(existingBatch.id, existingBatch.status);
         }
         const entries = backupObject.entries as Record<string, unknown>;
         const sourceAccounts = Array.isArray(entries.owtrackers_accounts_v2)
@@ -704,11 +733,7 @@ export default {
           throw error;
         }
         if (acquired.status === "existing") {
-          return json({
-            batchId: acquired.batchId,
-            status: acquired.batchStatus,
-            resumed: true,
-          });
+          return respondWithExistingBatch(acquired.batchId, acquired.batchStatus);
         }
 
         // Re-read destination identities after the active migration lock exists.
@@ -739,6 +764,8 @@ export default {
           totalRecordCount: manifest.totalRecordCount,
           chunkCount: manifest.chunks.length,
           countsByCollection: plan.countsByCollection,
+          userMapping,
+          newUserTargetIds: [...newUserTargetIds],
         }, 201);
       }
 
