@@ -55,7 +55,7 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
   }
 
   const check = (value: unknown, allowed: Set<string>, path: string, optional = false) => {
-    if (value === undefined || value === null || value === "" || value === "all") {
+    if (value === undefined || value === null || value === "") {
       if (!optional) issues.push({ code: "MISSING_RELATION", path });
       return;
     }
@@ -87,7 +87,7 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
   });
   outings.forEach((row, i) => {
     check(row.userId, accountIds, `owtrackers_outing_requests_v2[${i}].userId`);
-    check(row.teamId, teamIds, `owtrackers_outing_requests_v2[${i}].teamId`, true);
+    check(row.teamId, teamIds, `owtrackers_outing_requests_v2[${i}].teamId`);
     check(row.reviewedBy, accountIds, `owtrackers_outing_requests_v2[${i}].reviewedBy`, true);
   });
   rows(entries, "owtrackers_ref_times_v1").forEach((row, i) => {
