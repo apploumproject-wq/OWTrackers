@@ -17,6 +17,7 @@ const teams = [
 test("employee scope is limited to own records and own team", () => {
   const scope = resolveDataScope({ id: "emp-a", role: "employee", teamId: "team-a" }, accounts, teams);
   assert.equal(canAccessScopedRecord(scope, { userId: "emp-a", teamId: "team-a" }), true);
+  assert.equal(canAccessScopedRecord(scope, { teamId: "team-a" }), false);
   assert.equal(canAccessScopedRecord(scope, { userId: "emp-b", teamId: "team-b" }), false);
   assert.equal(canAccessScopedRecord(scope, { userId: "emp-a", teamId: "team-b" }), false);
 });
