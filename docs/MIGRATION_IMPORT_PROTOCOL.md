@@ -27,7 +27,7 @@ Ce document décrit la cible de l'import Cloudflare. **Les routes d'import ne so
 
 ## Tables préparées
 
-- migration_batches.source_digest empêche de créer accidentellement plusieurs imports pour le même fichier.
+- migration_batches.source_digest empêche de créer accidentellement plusieurs imports pour le même fichier. Un lot `rolled_back` libère toutefois cette empreinte : le même fichier peut être réessayé après un rollback intégral vérifié. Les lots `running`, `failed` et `completed` conservent l'unicité.
 - migration_import_state conserve le manifeste attendu, le mapping des identifiants et la paire d'administrateur confirmée.
 - migration_import_chunks conserve un reçu durable par lot : clé, empreinte, nombre de lignes et date d'import.
 
