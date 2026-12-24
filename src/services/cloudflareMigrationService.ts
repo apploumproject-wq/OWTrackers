@@ -249,8 +249,10 @@ export const cloudflareMigrationService = {
     preview: CloudflareMigrationPreview,
     confirmPrimaryAdmin: boolean,
     onProgress?: (progress: CloudflareMigrationProgress) => void,
+    onBatchReady?: (batch: CloudflareMigrationBatch) => void,
   ): Promise<{ batchId: string; alreadyCompleted: boolean }> {
     const { batch, plan, manifest } = await cloudflareMigrationService.prepareBackup(backup, preview, confirmPrimaryAdmin);
+    onBatchReady?.(batch);
     if (batch.status === "completed") return { batchId: batch.batchId, alreadyCompleted: true };
     const state = await cloudflareMigrationService.getBatchState(batch.batchId);
     if (state.sourceDigest !== preview.digest ||
