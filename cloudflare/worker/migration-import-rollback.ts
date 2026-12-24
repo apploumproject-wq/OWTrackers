@@ -218,6 +218,25 @@ export async function rollbackMigrationBatch(
            OR EXISTS (SELECT 1 FROM audit_logs a WHERE a.actor_user_id IN (SELECT json_extract(value, '$.id') FROM json_each(?)))
            OR EXISTS (SELECT 1 FROM planning_access p WHERE p.updated_by IN (SELECT json_extract(value, '$.id') FROM json_each(?)))
            OR EXISTS (SELECT 1 FROM supervisor_permissions p WHERE p.updated_by IN (SELECT json_extract(value, '$.id') FROM json_each(?)))
+           OR EXISTS (
+             SELECT 1 FROM app_records a, json_tree(a.payload) node
+             JOIN json_each(?) imported ON node.value = json_extract(imported.value, '$.id')
+             WHERE NOT EXISTS (
+               SELECT 1 FROM json_each(?) expected
+               WHERE a.collection = json_extract(expected.value, '$.collection')
+                 AND a.record_id = json_extract(expected.value, '$.record_id')
+                 AND a.owner_user_id IS json_extract(expected.value, '$.owner_user_id')
+                 AND a.payload = json_extract(expected.value, '$.payload_json')
+                 AND a.created_at = json_extract(expected.value, '$.imported_at')
+                 AND a.updated_at = json_extract(expected.value, '$.imported_at')
+                 AND a.updated_by = ?
+             )
+           )
+           OR EXISTS (
+             SELECT 1 FROM users u, json_tree(u.profile_json) node
+             JOIN json_each(?) imported ON node.value = json_extract(imported.value, '$.id')
+             WHERE u.id NOT IN (SELECT json_extract(value, '$.id') FROM json_each(?))
+           )
          )`,
     ).bind(
       batchId, receiptsJson, receiptsJson, appJson, actorId, appCount,
@@ -225,6 +244,7 @@ export async function rollbackMigrationBatch(
       planningJson, actorId, planningCount,
       usersJson, usersJson, appJson, actorId,
       usersJson, usersJson, usersJson,
+      usersJson, appJson, actorId, usersJson, usersJson,
     ),
     db.prepare(
       `DELETE FROM app_records
