@@ -1,10 +1,10 @@
 /**
- * Read-only client for the Cloudflare business-data bootstrap.
+ * Same-origin Cloudflare business-data transport.
  *
- * This transport is intentionally not wired into App.tsx. It does not read
- * from or write to localStorage and cannot mutate server-side business data.
- * The React app stays on its existing local data path until import,
- * reconciliation, and multi-device validation are complete.
+ * Bootstrap and the first optimistic-concurrency mutation API are available,
+ * but this transport is intentionally not wired into App.tsx yet. The React
+ * app stays on its local data path until all collection policies and workflows
+ * have server-side mutation support and multi-device validation is complete.
  */
 
 import type { CloudflareAuthUser } from "./cloudflareAuthService";
@@ -19,7 +19,22 @@ export interface CloudflareBootstrapResponse {
   counts: Record<string, number>;
 }
 
-type ApiErrorBody = { error?: unknown };
+export interface CloudflareDataMutationOperation {
+  operation: "create" | "update" | "delete";
+  collection: string;
+  recordId: string;
+  payload?: Record<string, unknown>;
+  expectedUpdatedAt?: string;
+}
+
+export interface CloudflareDataMutationResult {
+  operation: "create" | "update" | "delete";
+  collection: string;
+  recordId: string;
+  updatedAt: string | null;
+}
+
+type ApiErrorBody = { error?: unknown; message?: unknown };
 
 export class CloudflareDataError extends Error {
   readonly status: number;
@@ -55,9 +70,15 @@ async function requestJson<T>(path: string): Promise<T> {
     const code = typeof body.error === "string" ? body.error : "request_failed";
     const message = code === "authentication_required"
       ? "Session expirée. Veuillez vous reconnecter."
-      : code === "bootstrap_too_large" || code === "bootstrap_response_too_large"
-        ? "Les données sont trop volumineuses pour être chargées en une seule fois."
-        : code;
+      : code === "migration_in_progress"
+        ? "Une migration est en cours. Les modifications sont temporairement bloquées."
+        : code === "data_record_version_conflict" || code === "data_mutation_conflict"
+          ? "Cette donnée a été modifiée ailleurs. Rechargez-la avant de réessayer."
+          : code === "forbidden" || code === "forbidden_admin_config_mutation"
+            ? "Vous n’avez pas les droits nécessaires pour cette modification."
+            : code === "bootstrap_too_large" || code === "bootstrap_response_too_large"
+              ? "Les données sont trop volumineuses pour être chargées en une seule fois."
+              : typeof body.message === "string" ? body.message : code;
     throw new CloudflareDataError(message, response.status, code);
   }
 
@@ -92,6 +113,59 @@ function isBootstrapResponse(value: unknown): value is CloudflareBootstrapRespon
       (counts[key] as number) === (data[key] as unknown[]).length);
 }
 
+ 
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    const body = payload && typeof payload === "object"
+      ? payload as ApiErrorBody
+      : {};
+    const code = typeof body.error === "string" ? body.error : "request_failed";
+    const message = code === "authentication_required"
+      ? "Session expirée. Veuillez vous reconnecter."
+      : code === "migration_in_progress"
+        ? "Une migration est en cours. Les modifications sont temporairement bloquées."
+        : code === "data_record_version_conflict" || code === "data_mutation_conflict"
+          ? "Cette donnée a été modifiée ailleurs. Rechargez-la avant de réessayer."
+          : code === "forbidden" || code === "forbidden_admin_config_mutation"
+            ? "Vous n’avez pas les droits nécessaires pour cette modification."
+            : typeof body.message === "string" ? body.message : code;
+    throw new CloudflareDataError(message, response.status, code);
+  }
+
+  return payload as T;
+}
+
+function isMutationResults(value: unknown, expectedCount: number): value is { results: CloudflareDataMutationResult[] } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const results = (value as Record<string, unknown>).results;
+  if (!Array.isArray(results) || results.length !== expectedCount) return false;
+  return results.every((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    const result = item as Record<string, unknown>;
+    return ["create", "update", "delete"].includes(String(result.operation)) &&
+      typeof result.collection === "string" && typeof result.recordId === "string" &&
+      (result.updatedAt === null || typeof result.updatedAt === "string");
+  });
+}
+
 export const cloudflareDataService = {
   async getBootstrap(): Promise<CloudflareBootstrapResponse> {
     const result = await requestJson<unknown>("/data/bootstrap");
@@ -99,5 +173,16 @@ export const cloudflareDataService = {
       throw new CloudflareDataError("La réponse de synchronisation est invalide.", 502, "invalid_bootstrap_response");
     }
     return result;
+  },
+
+  async mutate(operations: readonly CloudflareDataMutationOperation[]): Promise<CloudflareDataMutationResult[]> {
+    if (!operations.length || operations.length > 25) {
+      throw new CloudflareDataError("Le lot de modifications est invalide.", 400, "invalid_mutation_batch");
+    }
+    const result = await postJson<unknown>("/data/mutations", { operations });
+    if (!isMutationResults(result, operations.length)) {
+      throw new CloudflareDataError("La réponse de modification est invalide.", 502, "invalid_mutation_response");
+    }
+    return result.results;
   },
 };
