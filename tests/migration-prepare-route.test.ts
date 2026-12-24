@@ -34,7 +34,7 @@ const digest = createHash("sha256").update(JSON.stringify(backup)).digest("hex")
 
 class FakeStatement {
   private values: unknown[] = [];
-  constructor(private readonly query: string, private readonly state: { acquired: boolean; existingBatch?: boolean; changeAfterAcquire?: boolean }) {}
+  constructor(private readonly query: string, private readonly state: { acquired: boolean; existingBatch?: boolean; changeAfterAcquire?: boolean; blocked?: boolean }) {}
   bind(...values: unknown[]): this { this.values = values; return this; }
   async first<T>(): Promise<T | null> {
     if (this.query.includes("FROM sessions s JOIN users u")) return actor as T;
@@ -60,7 +60,7 @@ class FakeStatement {
   }
 }
 
-function makeEnv(state: { acquired: boolean; batchCalls: number; existingBatch?: boolean; changeAfterAcquire?: boolean }): Env {
+function makeEnv(state: { acquired: boolean; batchCalls: number; existingBatch?: boolean; changeAfterAcquire?: boolean; blocked?: boolean }): Env {
   return {
     APP_ORIGIN: "https://owtrackers.example",
     DB: {
@@ -68,8 +68,9 @@ function makeEnv(state: { acquired: boolean; batchCalls: number; existingBatch?:
       async batch(statements: unknown[]) {
         state.batchCalls += 1;
         assert.equal(statements.length, 2);
-        state.acquired = true;
-        return [{ success: true, meta: { changes: 1 } }, { success: true, meta: { changes: 1 } }];
+        if (!state.blocked) state.acquired = true;
+        const changes = state.blocked ? 0 : 1;
+        return [{ success: true, meta: { changes } }, { success: true, meta: { changes } }];
       },
     },
   } as unknown as Env;
@@ -144,5 +145,14 @@ test("prepare leaves a failed blocking batch if destination accounts change duri
   const body = await response.json() as { error: string; status: string };
   assert.equal(body.error, "destination_changed_after_lock");
   assert.equal(body.status, "failed");
+  assert.equal(state.batchCalls, 1);
+});
+
+test("prepare returns a conflict when another different migration owns the active slot", async () => {
+  const state = { acquired: false, batchCalls: 0, blocked: true };
+  const response = await worker.fetch(makeRequest(), makeEnv(state));
+  assert.equal(response.status, 409);
+  const body = await response.json() as { error: string };
+  assert.equal(body.error, "migration_in_progress");
   assert.equal(state.batchCalls, 1);
 });
