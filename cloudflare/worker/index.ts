@@ -452,6 +452,7 @@ export default {
           digest,
           ...report,
           valid: report.errors.length === 0,
+          readyForImport: report.errors.length === 0 && accountReconciliation.safeToPrepare,
           accountReconciliation,
           warnings: ["SERVER_PREVIEW_ONLY", "PRIMARY_ADMIN_CONFIRMATION_REQUIRED", "NO_DATA_WRITTEN"],
         });
