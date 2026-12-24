@@ -105,7 +105,15 @@ async function requestJson<T>(path: string): Promise<T> {
             ? "Vous n’avez pas les droits nécessaires pour cette modification."
             : code === "bootstrap_too_large" || code === "bootstrap_response_too_large"
               ? "Les données sont trop volumineuses pour être chargées en une seule fois."
-              : typeof body.message === "string" ? body.message : code;
+              : code === "active_timer_already_exists"
+                ? "Une minuterie est déjà en cours."
+                : code === "active_timer_not_found"
+                  ? "Aucune minuterie active à modifier ou terminer."
+                  : code === "pause_slot_already_used"
+                    ? "Ce créneau de pause a déjà été utilisé aujourd'hui."
+                    : code === "leave_period_conflict"
+                      ? "Cette période chevauche un congé déjà validé."
+                      : typeof body.message === "string" ? body.message : code;
     throw new CloudflareDataError(message, response.status, code);
   }
 
@@ -178,6 +186,23 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   }
 
   return payload as T;
+}
+
+export type CloudflareActionResponse = Record<string, unknown>;
+
+async function postAction(
+  path: string,
+  operationId: string,
+  payload: Record<string, unknown> = {},
+): Promise<CloudflareActionResponse> {
+  if (!/^[A-Za-z0-9._:-]{16,128}$/.test(operationId)) {
+    throw new CloudflareDataError("L’identifiant de reprise est invalide.", 400, "invalid_operation_id");
+  }
+  const result = await postJson<unknown>(path, { ...payload, operationId });
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new CloudflareDataError("La réponse de l'opération est invalide.", 502, "invalid_action_response");
+  }
+  return result as CloudflareActionResponse;
 }
 
 function isExcelImportResponse(value: unknown): value is CloudflareExcelImportResponse {
@@ -273,5 +298,97 @@ export const cloudflareDataService = {
       throw new CloudflareDataError("La réponse de modification est invalide.", 502, "invalid_mutation_response");
     }
     return result.results;
+  },
+
+  async transitionShift(operationId: string, status: "present" | "absent") {
+    return postAction("/shift/transition", operationId, { status });
+  },
+
+  async startTreatment(operationId: string, projectId: string) {
+    return postAction("/shift/start-treatment", operationId, { projectId });
+  },
+
+  async startPause(operationId: string, slot: "pause_matin" | "pause_apres_midi" | "pause_dejeuner") {
+    return postAction("/shift/start-pause", operationId, { slot });
+  },
+
+  async startOuting(
+    operationId: string,
+    reason: string,
+    authorizationRequestId?: string,
+  ) {
+    return postAction("/shift/start-outing", operationId, {
+      reason,
+      ...(authorizationRequestId ? { authorizationRequestId } : {}),
+    });
+  },
+
+  async updateActiveTimer(operationId: string, patch: Record<string, unknown>) {
+    return postAction("/shift/update-active", operationId, { patch });
+  },
+
+  async completeActiveTimer(operationId: string) {
+    return postAction("/shift/complete", operationId);
+  },
+
+  async createOutingRequest(
+    operationId: string,
+    input: { reason: "sortie_medecin" | "sortie_personnelle"; details?: string; plannedWindow?: string },
+  ) {
+    return postAction("/outing-requests", operationId, input);
+  },
+
+  async reviewOutingRequest(
+    operationId: string,
+    requestId: string,
+    decision: "approuvee" | "refusee",
+  ) {
+    return postAction("/outing-requests/review", operationId, { requestId, decision });
+  },
+
+  async createLeave(
+    operationId: string,
+    input: {
+      employeeId: string; startDate: string; endDate: string; startTime: string;
+      endTime: string; motif?: string; status?: "en_attente" | "valide" | "refuse";
+    },
+  ) {
+    return postAction("/leaves", operationId, input);
+  },
+
+  async updateLeave(
+    operationId: string,
+    leaveId: string,
+    patch: Partial<{
+      startDate: string; endDate: string; startTime: string; endTime: string;
+      motif: string; status: "en_attente" | "valide" | "refuse";
+    }>,
+  ) {
+    return postAction("/leaves/update", operationId, { leaveId, ...patch });
+  },
+
+  async reviewQualityControl(
+    operationId: string,
+    input: {
+      qualityRecordId: string;
+      status: "valide" | "valide_observation" | "a_corriger" | "rejete";
+      criteriaResults: Array<{ criterionId: string; rating: "conforme" | "non_conforme" | "non_applicable" }>;
+      observations?: string;
+    },
+  ) {
+    return postAction("/quality-controls/review", operationId, input);
+  },
+
+  async createCorrectionRequest(operationId: string, activityId: string, reason: string) {
+    return postAction("/correction-requests", operationId, { activityId, reason });
+  },
+
+  async reviewCorrectionRequest(
+    operationId: string,
+    requestId: string,
+    decision: "approuvee" | "refusee",
+    note?: string,
+  ) {
+    return postAction("/correction-requests/review", operationId, { requestId, decision, note: note ?? "" });
   },
 };
