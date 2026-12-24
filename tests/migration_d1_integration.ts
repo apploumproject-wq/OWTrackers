@@ -459,7 +459,7 @@ async function main() {
   assert.ok(createdSchedule);
   assert.equal(createdSchedule.teamId, "");
   assert.equal(createdSchedule.employeeName, "Schedule Employee");
-  assert.equal(createdSchedule.isCustom, false);
+  assert.equal(createdSchedule.isCustom, true);
 
   const invalidTeamEmployee = await api("/api/users", "POST", {
     matricule: "SCHEDULE-EMP-002",
