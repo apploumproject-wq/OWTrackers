@@ -3924,6 +3924,282 @@ export default {
         return json(responseBody);
       }
 
+      if (request.method === "POST" && path === "/api/correction-requests") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const activityId = typeof body.activityId === "string" ? body.activityId.trim() : "";
+        const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!activityId || !reason || reason.length > 1000) return json({ error: "invalid_correction_request" }, 400);
+        const requestDigest = await digestDataMutationRequest([{ activityId, reason }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const activityRow = await env.DB.prepare(
+          "SELECT payload FROM app_records WHERE collection = 'activities' AND record_id = ? AND owner_user_id = ?"
+        ).bind(activityId, actor.id).first<{ payload: string }>();
+        if (!activityRow) return json({ error: "activity_not_found" }, 404);
+        let activity: Record<string, unknown>;
+        try {
+          activity = JSON.parse(activityRow.payload) as Record<string, unknown>;
+        } catch {
+          return json({ error: "invalid_activity_data" }, 500);
+        }
+        if (!activity || activity.id !== activityId || activity.userId !== actor.id) {
+          return json({ error: "invalid_activity_data" }, 500);
+        }
+        let profile: Record<string, unknown>;
+        try {
+          profile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new Error("INVALID_PROFILE");
+        } catch {
+          return json({ error: "invalid_user_profile" }, 500);
+        }
+        const previousUserUpdatedAt = Date.parse(actor.updated_at);
+        const now = new Date(Math.max(Date.now(), Number.isFinite(previousUserUpdatedAt) ? previousUserUpdatedAt + 1 : Date.now())).toISOString();
+        const dossierRef = typeof activity.dossierRef === "string" && activity.dossierRef
+          ? activity.dossierRef
+          : (typeof activity.formVersionNumber === "number" ? `v${activity.formVersionNumber}` : "—");
+        const correctionRequest = {
+          id: "corr_" + hex(crypto.getRandomValues(new Uint8Array(16))),
+          activityId,
+          dossierRef,
+          activityLabel: typeof activity.taskTitle === "string" && activity.taskTitle
+            ? activity.taskTitle
+            : (typeof activity.projectName === "string" && activity.projectName ? activity.projectName : "Traitement"),
+          employeeId: actor.id,
+          employeeName: actor.full_name,
+          teamId: typeof profile.teamId === "string" ? profile.teamId : "",
+          reason,
+          requestedAt: now,
+          status: "en_attente",
+        };
+        const responseBody = { request: correctionRequest };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'correction_requests', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(correctionRequest.id, actor.id, JSON.stringify(correctionRequest), now, now, actor.id, actor.id, actor.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, reason, created_at) VALUES (?, ?, 'correction_request.create', 'correction_request', ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id,
+            correctionRequest.id, JSON.stringify(correctionRequest), reason, now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("CORRECTION_REQUEST_CREATE_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "correction_request_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/correction-requests/review") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
+        const decision = body.decision;
+        const note = typeof body.note === "string" ? body.note.trim() : "";
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!requestId || (decision !== "approuvee" && decision !== "refusee") || note.length > 1000) {
+          return json({ error: "invalid_correction_review" }, 400);
+        }
+        const requestDigest = await digestDataMutationRequest([{ requestId, decision, note }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const permissionRows = await env.DB.prepare(
+          "SELECT permission, enabled FROM supervisor_permissions"
+        ).all<{ permission: string; enabled: number }>();
+        const permissions = resolveEffectivePermissions(
+          actor.role as "admin" | "manager" | "supervisor" | "employee",
+          permissionRows.results ?? [],
+        );
+        if (!permissions.includes("manage:quality")) return json({ error: "forbidden" }, 403);
+        const requestRow = await env.DB.prepare(
+          "SELECT payload, updated_at, owner_user_id FROM app_records WHERE collection = 'correction_requests' AND record_id = ?"
+        ).bind(requestId).first<{ payload: string; updated_at: string; owner_user_id: string | null }>();
+        if (!requestRow || !requestRow.owner_user_id) return json({ error: "correction_request_not_found" }, 404);
+        let correctionRequest: Record<string, unknown>;
+        try {
+          correctionRequest = JSON.parse(requestRow.payload) as Record<string, unknown>;
+        } catch {
+          return json({ error: "invalid_correction_request" }, 500);
+        }
+        if (!correctionRequest || correctionRequest.id !== requestId ||
+            correctionRequest.employeeId !== requestRow.owner_user_id ||
+            correctionRequest.status !== "en_attente") return json({ error: "correction_request_not_pending" }, 409);
+        if (actor.role === "supervisor") {
+          let actorProfile: Record<string, unknown>;
+          try {
+            actorProfile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          } catch {
+            return json({ error: "invalid_user_profile" }, 500);
+          }
+          const actorTeamId = typeof actorProfile.teamId === "string" ? actorProfile.teamId : "";
+          const teamRows = await env.DB.prepare(
+            "SELECT payload FROM app_records WHERE collection = 'teams' AND owner_user_id IS NULL"
+          ).all<{ payload: string }>();
+          const supervisedTeamIds = (teamRows.results ?? []).flatMap((row) => {
+            try {
+              const team = JSON.parse(row.payload) as Record<string, unknown>;
+              return team.supervisorId === actor.id && typeof team.id === "string" ? [team.id] : [];
+            } catch { return []; }
+          });
+          const targetTeamId = typeof correctionRequest.teamId === "string" ? correctionRequest.teamId : "";
+          const hasExplicitScope = Boolean(actorTeamId) || supervisedTeamIds.length > 0;
+          if (hasExplicitScope && ![actorTeamId, ...supervisedTeamIds].includes(targetTeamId)) {
+            return json({ error: "forbidden" }, 403);
+          }
+        }
+
+        const previousUpdatedAt = Date.parse(requestRow.updated_at);
+        const now = new Date(Math.max(Date.now(), Number.isFinite(previousUpdatedAt) ? previousUpdatedAt + 1 : Date.now())).toISOString();
+        const updatedRequest = {
+          ...correctionRequest,
+          status: decision,
+          reviewedBy: actor.full_name,
+          reviewedAt: now,
+          reviewNote: note || undefined,
+        };
+        const responseBody = { request: updatedRequest };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'correction_requests' AND record_id = ? AND owner_user_id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(updatedRequest), now, actor.id, requestId, requestRow.owner_user_id, requestRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'correction_request.review', 'correction_request', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, requestId,
+            JSON.stringify(correctionRequest), JSON.stringify(updatedRequest), note || correctionRequest.reason, now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("CORRECTION_REQUEST_REVIEW_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "correction_review_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
       // Read-only, role-filtered bootstrap. Collection names are fixed here;
       // callers cannot choose arbitrary D1 collections or bypass row filtering.
       if (request.method === "GET" && path === "/api/data/bootstrap") {
