@@ -70,8 +70,18 @@ async function main() {
         },
       ],
       owtrackers_companies_v1: [{ id: "company-1", name: "Company One" }],
+      owtrackers_teams_v2: [{
+        id: "team-1", name: "Team 1", site: "Site", supervisorId: "local-admin",
+        supervisorName: "Legacy Admin", defaultCompanyId: "company-1",
+        productivityRate: 90, qualityScore: 95,
+      }],
+      owtrackers_schedules_v2: [{
+        userId: "local-agent", employeeName: "Agent One", matricule: "AG-001",
+        teamId: "team-1", teamName: "Team 1", plannedStart: "08:30",
+        plannedEnd: "17:30", restDays: [], isCustom: false,
+      }],
     },
-    summary: { keyCount: 2, recordCount: 3, jsonBytes: 1000 },
+    summary: { keyCount: 4, recordCount: 5, jsonBytes: 2000 },
   };
 
   const previewResult = await api("/api/migration/preview", "POST", backup, cookie);
@@ -128,7 +138,7 @@ async function main() {
   const plan = buildMigrationImportPlan(backup.entries, prepared.data.userMapping, new Set(prepared.data.newUserTargetIds));
   assert.equal(plan.valid, true, JSON.stringify(plan.issues));
   const manifest = await buildMigrationImportManifest(plan, preview.digest);
-  assert.equal(manifest.totalRecordCount, 2);
+  assert.equal(manifest.totalRecordCount, 4);
   assert.equal(manifest.chunks.length, 2);
   assert.equal(manifest.chunks[0].target, "users");
 
@@ -174,6 +184,9 @@ async function main() {
   assert.equal(populatedBootstrap.response.status, 200, JSON.stringify(populatedBootstrap.data));
   assert.equal(populatedBootstrap.data.data.companies.length, 1);
   assert.equal(populatedBootstrap.data.users.length, 2);
+  assert.equal(populatedBootstrap.data.teams.length, 1);
+  assert.equal(populatedBootstrap.data.schedules.length, 1);
+  assert.equal(populatedBootstrap.data.schedules[0].userId, "local-agent");
 
   const rolledBack = await api("/api/migration/rollback", "POST", {
     batchId,
@@ -187,6 +200,8 @@ async function main() {
   assert.equal(restoredBootstrap.response.status, 200, JSON.stringify(restoredBootstrap.data));
   assert.equal(restoredBootstrap.data.data.companies.length, 0);
   assert.equal(restoredBootstrap.data.users.length, 1);
+  assert.equal(restoredBootstrap.data.teams.length, 0);
+  assert.equal(restoredBootstrap.data.schedules.length, 0);
 
   const createCompanyBody = {
     operationId: "operation-create-company-0001",
