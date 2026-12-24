@@ -4329,7 +4329,10 @@ export default {
       return json({ error: "not_found" }, 404);
     } catch (error) {
       console.error("OWTrackers Worker request failed", error);
-      return json({ error: "internal_error" }, 500);
+      return json({
+        error: "internal_error",
+        detail: error instanceof Error ? error.message : String(error),
+      }, 500);
     }
   },
 };
