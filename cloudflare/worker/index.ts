@@ -691,6 +691,16 @@ export default {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
 
+        // Never expose a partially imported dataset. Failed imports may already
+        // have committed earlier chunks, so they remain blocked until resumed
+        // or explicitly rolled back.
+        const pendingImport = await env.DB.prepare(
+          "SELECT COUNT(*) AS total FROM migration_batches WHERE status IN ('running', 'failed')"
+        ).first<{ total: number }>();
+        if ((pendingImport?.total ?? 0) > 0) {
+          return json({ error: "migration_in_progress" }, 503);
+        }
+
         const collectionNames = [
           "admin_config", "schedules", "outing_requests", "companies", "tasks",
           "company_task_map", "teams", "reference_times", "objectives",
