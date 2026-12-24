@@ -88,3 +88,48 @@ test("allows the same source digest after a verified rollback", async () => {
   assert.equal(fake.batchCalls, 1);
   assert.match(fake.statements[0].sql, /status <> 'rolled_back'/);
 });
+
+test("does not acquire a second backup while another migration is active", async () => {
+  let batchCalls = 0;
+  const db: AcquireDatabase = {
+    prepare(sql: string) {
+      const statement: AcquireStatement = {
+        bind() { return statement; },
+        async first<T>() {
+          // No batch exists for this source digest, and the attempted batch
+          // cannot appear because another source already owns the active slot.
+          if (sql.includes("LEFT JOIN migration_import_state")) return null;
+          return null as T | null;
+        },
+      };
+      return statement;
+    },
+    async batch(items) {
+      batchCalls += 1;
+      assert.equal(items.length, 2);
+      // SQL INSERT ... SELECT predicates produce successful zero-row writes.
+      return [{ success: true, meta: { changes: 0 } }, { success: true, meta: { changes: 0 } }];
+    },
+  };
+  await assert.rejects(acquireMigrationBatch(db, request), /MIGRATION_BATCH_ACQUIRE_NOT_COMMITTED/);
+  assert.equal(batchCalls, 1);
+});
+
+test("propagates an atomic D1 batch failure without claiming an import", async () => {
+  let batchCalls = 0;
+  const db: AcquireDatabase = {
+    prepare() {
+      const statement: AcquireStatement = {
+        bind() { return statement; },
+        async first<T>() { return null as T | null; },
+      };
+      return statement;
+    },
+    async batch() {
+      batchCalls += 1;
+      throw new Error("D1_BATCH_ABORTED");
+    },
+  };
+  await assert.rejects(acquireMigrationBatch(db, request), /D1_BATCH_ABORTED/);
+  assert.equal(batchCalls, 1);
+});
