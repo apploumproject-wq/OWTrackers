@@ -2039,12 +2039,15 @@ export default {
           return json({ error: "invalid_user_profile" }, 500);
         }
         const teamId = typeof profile.teamId === "string" ? profile.teamId : "";
-        const assignedTeamIds = project.assignedTeamIds === undefined ? [] : project.assignedTeamIds;
-        const addedEmployeeIds = project.addedEmployeeIds === undefined ? [] : project.addedEmployeeIds;
-        const excludedEmployeeIds = project.excludedEmployeeIds === undefined ? [] : project.excludedEmployeeIds;
+        const assignedTeamIdsRaw = project.assignedTeamIds === undefined ? [] : project.assignedTeamIds;
+        const addedEmployeeIdsRaw = project.addedEmployeeIds === undefined ? [] : project.addedEmployeeIds;
+        const excludedEmployeeIdsRaw = project.excludedEmployeeIds === undefined ? [] : project.excludedEmployeeIds;
         const validStringArray = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string");
-        if (!validStringArray(assignedTeamIds) || !validStringArray(addedEmployeeIds) ||
-            !validStringArray(excludedEmployeeIds)) return json({ error: "invalid_project_data" }, 500);
+        if (!validStringArray(assignedTeamIdsRaw) || !validStringArray(addedEmployeeIdsRaw) ||
+            !validStringArray(excludedEmployeeIdsRaw)) return json({ error: "invalid_project_data" }, 500);
+        const assignedTeamIds = assignedTeamIdsRaw as string[];
+        const addedEmployeeIds = addedEmployeeIdsRaw as string[];
+        const excludedEmployeeIds = excludedEmployeeIdsRaw as string[];
         const isAssigned = addedEmployeeIds.includes(actor.id) ||
           Boolean(teamId && assignedTeamIds.includes(teamId) && !excludedEmployeeIds.includes(actor.id));
         if (!isAssigned) return json({ error: "project_not_assigned" }, 403);
