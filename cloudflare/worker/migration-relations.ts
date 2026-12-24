@@ -104,7 +104,7 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
   });
   rows(entries, "owtrackers_schedules_v2").forEach((row, i) => {
     check(row.userId, accountIds, `owtrackers_schedules_v2[${i}].userId`);
-    check(row.teamId, teamIds, `owtrackers_schedules_v2[${i}].teamId`);
+    check(row.teamId, teamIds, `owtrackers_schedules_v2[${i}].teamId`, true);
   });
   outings.forEach((row, i) => {
     check(row.userId, accountIds, `owtrackers_outing_requests_v2[${i}].userId`);
