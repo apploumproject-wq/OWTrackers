@@ -6,7 +6,7 @@ Cet inventaire est dérivé de `src/services/storageService.ts` sur la branche `
 
 | Domaine | Collections / tables | Couverture Worker actuelle | Travail restant |
 |---|---|---|---|
-| Référentiels globaux | `companies`, `tasks`, `company_task_map`, `teams`, `reference_times`, `objectives`, `quality_criteria`, `form_templates`, `projects`, `admin_config` | `POST /api/data/mutations` admin/manager, create/update/delete, contrôle de version, audit serveur, transaction D1 | Validation de forme/champs par collection et reçus idempotents operationId ajoutés ; références croisées D1 et règles plus fines pour projets/formulaires restent à faire |
+| Référentiels globaux | `companies`, `tasks`, `company_task_map`, `teams`, `reference_times`, `objectives`, `quality_criteria`, `form_templates`, `projects`, `admin_config` | `POST /api/data/mutations` admin/manager, create/update/delete, contrôle de version, audit serveur, transaction D1 | Validation de forme/champs, reçus idempotents operationId et gardes D1 de références croisées ajoutés pour sociétés, tâches, équipes, objectifs et projets ; compléter les cas métier restants |
 | Comptes | table `users` | Routes dédiées de création/modification/statut ; garde-fou migration | Couvrir les opérations composées avec horaires/projets ; règles d'affectation et versions |
 | Permissions superviseur | table `supervisor_permissions` | Route dédiée admin | Vérifier l'équivalence exacte avec le modèle local et l'interface |
 | Accès planning | table `planning_access` | Route dédiée admin | Vérifier l'équivalence et les changements multi-postes |
@@ -80,7 +80,7 @@ Les méthodes composées qui nécessitent une transaction serveur unique sont au
 ## Lacunes techniques à traiter avant raccordement de React
 
 1. **Idempotence des mutations** : `POST /api/data/mutations` exige maintenant un `operationId`, calcule une empreinte canonique des opérations et conserve un reçu atomique avec les mutations et l'audit. Un retry identique renvoie la réponse précédente ; le même ID avec un contenu ou un acteur différent est refusé.
-2. **Références des payloads** : les validateurs de forme existent maintenant pour les dix collections globales (types, limites, champs obligatoires, dates, versions de formulaire). Ajouter les vérifications relationnelles contre D1 : sociétés/tâches, équipes, comptes, projets et formulaires.
+2. **Références des payloads** : les dix collections globales ont des validateurs de forme. Les gardes D1 vérifient maintenant les références sociétés/tâches/équipes/comptes pour les correspondances, horaires de référence, objectifs et projets ; les suppressions de sociétés, tâches et équipes sont bloquées tant que des références existent. Étendre cette politique aux autres suppressions et aux collections métier.
 3. **Concurrence** : conserver les versions attendues et étendre le contrôle aux transitions métier et aux opérations composées.
 4. **Propriétaires** : l'API globale refuse les lignes possédées ; les futures routes employé doivent dériver `owner_user_id` de la session et vérifier les références en D1.
 5. **Audit** : les événements serveur doivent être insérés dans la même transaction que la mutation ; ne pas accepter un audit fabriqué par le client.
