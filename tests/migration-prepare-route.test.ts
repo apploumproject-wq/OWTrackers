@@ -38,7 +38,7 @@ class FakeStatement {
   async first<T>(): Promise<T | null> {
     if (this.query.includes("FROM sessions s JOIN users u")) return actor as T;
     if (this.query.includes("SELECT id, status FROM migration_batches WHERE source_digest")) {
-      return null;
+      return this.state.existingBatch ? { id: "existing-migration", status: "failed" } as T : null;
     }
     if (this.query.includes("LEFT JOIN migration_import_state")) {
       return this.state.acquired
