@@ -24,6 +24,6 @@ jobs:
       - name: Type-check Cloudflare Worker
         run: npx tsc --noEmit --target ES2022 --module ESNext --lib ES2022,DOM --skipLibCheck --ignoreConfig cloudflare/worker/index.ts
       - name: Test server-side access control rules
-        run: npx tsx --test tests/access-control.test.ts tests/data-scope.test.ts tests/data-bootstrap.test.ts tests/cloudflare-data-service.test.ts tests/data-bootstrap-route.test.ts tests/migration-reconcile.test.ts tests/migration-remap.test.ts tests/migration-relations.test.ts tests/migration-preview-route.test.ts tests/cloudflare-migration-service.test.ts
+        run: npx tsx --test tests/access-control.test.ts tests/data-scope.test.ts tests/data-bootstrap.test.ts tests/cloudflare-data-service.test.ts tests/data-bootstrap-route.test.ts tests/migration-reconcile.test.ts tests/migration-remap.test.ts tests/migration-import-plan.test.ts tests/migration-relations.test.ts tests/migration-preview-route.test.ts tests/cloudflare-migration-service.test.ts
       - name: Build frontend for Cloudflare root path
         run: npm run build
