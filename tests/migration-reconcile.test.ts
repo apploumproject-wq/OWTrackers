@@ -69,6 +69,20 @@ test("identifier matches to multiple destination users fail closed", () => {
   assert.equal(plan.safeToPrepare, false);
 });
 
+test("cross-field identifier collisions fail closed instead of creating a duplicate account", () => {
+  const targets = [...destination, {
+    id: "cloud-employee-2", username: "other", matricule: null,
+    email: "two@example.test", role: "employee", isPrimaryAdmin: false,
+  }];
+  const source: SourceMigrationAccount = {
+    id: "local-emp-2", username: "two@example.test", matricule: "AG-002",
+    email: "agent.two@example.test", role: "employee",
+  };
+  const plan = buildAccountReconciliationPlan([sourceAdmin, source], targets);
+  assert.equal(plan.items[1].status, "conflict");
+  assert.ok(plan.errors.includes("ACCOUNT_CROSS_FIELD_IDENTIFIER_COLLISION:local-emp-2"));
+});
+
 test("a role mismatch is a conflict and is never silently reconciled", () => {
   const source: SourceMigrationAccount = {
     id: "local-emp-1", username: "agent.one", matricule: "AG-001",
