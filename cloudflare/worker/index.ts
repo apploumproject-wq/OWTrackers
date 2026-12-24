@@ -4837,6 +4837,238 @@ export default {
         return json(responseBody);
       }
 
+      if (request.method === "POST" && path === "/api/schedules/save") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJsonLimited(request, 100_000);
+        if (!body.value) return json({ error: body.error ?? "invalid_json" }, body.error === "body_too_large" ? 413 : 400);
+        const operationId = body.value.operationId;
+        const userId = typeof body.value.userId === "string" ? body.value.userId.trim() : "";
+        const plannedStart = body.value.plannedStart;
+        const plannedEnd = body.value.plannedEnd;
+        const restDays = body.value.restDays;
+        const isCustom = body.value.isCustom;
+        const exceptionNote = body.value.exceptionNote === undefined ? "" : body.value.exceptionNote;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!userId || typeof plannedStart !== "string" || typeof plannedEnd !== "string" ||
+            !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(plannedStart) ||
+            !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(plannedEnd) || plannedEnd <= plannedStart ||
+            !Array.isArray(restDays) || restDays.length > 7 ||
+            restDays.some((day) => !["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"].includes(String(day))) ||
+            new Set(restDays).size !== restDays.length || typeof isCustom !== "boolean" ||
+            typeof exceptionNote !== "string" || exceptionNote.length > 500) {
+          return json({ error: "invalid_employee_schedule" }, 400);
+        }
+        const requestDigest = await digestDataMutationRequest([{
+          userId, plannedStart, plannedEnd, restDays, isCustom, exceptionNote,
+        }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const permissionRows = await env.DB.prepare(
+          "SELECT permission, enabled FROM supervisor_permissions"
+        ).all<{ permission: string; enabled: number }>();
+        const permissions = resolveEffectivePermissions(
+          actor.role as "admin" | "manager" | "supervisor" | "employee",
+          permissionRows.results ?? [],
+        );
+        if (!permissions.includes("manage:schedules")) return json({ error: "forbidden" }, 403);
+        const targetRow = await env.DB.prepare(
+          "SELECT id, role, matricule, full_name, profile_json, updated_at FROM users WHERE id = ? AND account_status = 'actif'"
+        ).bind(userId).first<{
+          id: string; role: string; matricule: string | null; full_name: string;
+          profile_json: string; updated_at: string;
+        }>();
+        if (!targetRow) return json({ error: "employee_not_found" }, 404);
+        let actorProfile: Record<string, unknown>;
+        let targetProfile: Record<string, unknown>;
+        try {
+          actorProfile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          targetProfile = JSON.parse(targetRow.profile_json) as Record<string, unknown>;
+          if (!actorProfile || typeof actorProfile !== "object" || Array.isArray(actorProfile) ||
+              !targetProfile || typeof targetProfile !== "object" || Array.isArray(targetProfile)) throw new Error("INVALID_PROFILE");
+        } catch {
+          return json({ error: "invalid_user_profile" }, 500);
+        }
+        const actorScope: LeaveAccountScope = {
+          id: actor.id, role: actor.role as LeaveAccountScope["role"],
+          matricule: actor.matricule, fullName: actor.full_name, profile: actorProfile,
+        };
+        const targetScope: LeaveAccountScope = {
+          id: targetRow.id, role: targetRow.role as LeaveAccountScope["role"],
+          matricule: targetRow.matricule, fullName: targetRow.full_name, profile: targetProfile,
+        };
+        let allAccounts: LeaveAccountScope[] = [targetScope];
+        let teams: LeaveTeamScope[] = [];
+        if (actor.role === "supervisor") {
+          const accountRows = await env.DB.prepare(
+            "SELECT id, role, matricule, full_name, profile_json FROM users WHERE account_status = 'actif'"
+          ).all<{ id: string; role: string; matricule: string | null; full_name: string; profile_json: string }>();
+          allAccounts = (accountRows.results ?? []).map((row) => {
+            let profile: Record<string, unknown> = {};
+            try { profile = JSON.parse(row.profile_json) as Record<string, unknown>; } catch { /* empty scope */ }
+            return {
+              id: row.id, role: row.role as LeaveAccountScope["role"], matricule: row.matricule,
+              fullName: row.full_name, profile,
+            };
+          });
+          const teamRows = await env.DB.prepare(
+            "SELECT payload FROM app_records WHERE collection = 'teams' AND owner_user_id IS NULL"
+          ).all<{ payload: string }>();
+          teams = (teamRows.results ?? []).flatMap((row) => {
+            try {
+              const team = JSON.parse(row.payload) as Record<string, unknown>;
+              return typeof team.id === "string"
+                ? [{ id: team.id, supervisorId: typeof team.supervisorId === "string" ? team.supervisorId : null }]
+                : [];
+            } catch { return []; }
+          });
+        }
+        if (!canManageLeaveTarget(actorScope, targetScope, allAccounts, teams, permissions.includes("manage:schedules"))) {
+          return json({ error: "forbidden" }, 403);
+        }
+        const teamId = typeof targetProfile.teamId === "string" ? targetProfile.teamId : "";
+        let teamName = "";
+        if (teamId) {
+          const teamRow = await env.DB.prepare(
+            "SELECT payload FROM app_records WHERE collection = 'teams' AND record_id = ? AND owner_user_id IS NULL"
+          ).bind(teamId).first<{ payload: string }>();
+          if (teamRow) {
+            try {
+              const team = JSON.parse(teamRow.payload) as Record<string, unknown>;
+              teamName = typeof team.name === "string" ? team.name : "";
+            } catch {
+              return json({ error: "invalid_team_data" }, 500);
+            }
+          }
+        }
+        const scheduleRow = await env.DB.prepare(
+          "SELECT payload, updated_at FROM app_records WHERE collection = 'schedules' AND record_id = ? AND owner_user_id = ?"
+        ).bind(userId, userId).first<{ payload: string; updated_at: string }>();
+        let previousSchedule: Record<string, unknown> | null = null;
+        if (scheduleRow) {
+          try {
+            previousSchedule = JSON.parse(scheduleRow.payload) as Record<string, unknown>;
+          } catch {
+            return json({ error: "invalid_schedule_data" }, 500);
+          }
+        }
+        const nowCandidates = [Date.parse(actor.updated_at), Date.parse(targetRow.updated_at)];
+        if (scheduleRow) nowCandidates.push(Date.parse(scheduleRow.updated_at));
+        const now = new Date(Math.max(Date.now(), ...nowCandidates.filter(Number.isFinite).map((value) => value + 1))).toISOString();
+        const schedule = {
+          userId,
+          employeeName: targetRow.full_name,
+          matricule: targetRow.matricule ?? "",
+          teamId,
+          teamName,
+          plannedStart,
+          plannedEnd,
+          restDays: [...restDays] as string[],
+          isCustom,
+          ...(exceptionNote.trim() ? { exceptionNote: exceptionNote.trim() } : {}),
+        };
+        const updatedProfile = {
+          ...targetProfile,
+          plannedStart,
+          plannedEnd,
+          restDays: [...restDays] as string[],
+        };
+        const responseBody = { schedule };
+        const statements: D1Statement[] = [
+          scheduleRow
+            ? env.DB.prepare(
+                "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'schedules' AND record_id = ? AND owner_user_id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+              ).bind(JSON.stringify(schedule), now, actor.id, userId, userId, scheduleRow.updated_at)
+            : env.DB.prepare(
+                "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'schedules', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+              ).bind(userId, userId, JSON.stringify(schedule), now, now, actor.id, userId, targetRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "UPDATE users SET profile_json = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(updatedProfile), now, userId, targetRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'schedule.save', 'schedule', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, userId,
+            previousSchedule ? JSON.stringify(previousSchedule) : null,
+            JSON.stringify(schedule), "Enregistrement de l'horaire employé", now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("SCHEDULE_SAVE_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "schedule_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
       // Read-only, role-filtered bootstrap. Collection names are fixed here;
       // callers cannot choose arbitrary D1 collections or bypass row filtering.
       if (request.method === "GET" && path === "/api/data/bootstrap") {
