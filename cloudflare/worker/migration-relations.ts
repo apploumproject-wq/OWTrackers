@@ -134,7 +134,7 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
         issues.push({ code: "INVALID_RELATION_RECORD", path: `owtrackers_projects_v1[${i}].formVersions[${j}]` });
         return;
       }
-      check(version.publishedById, accountIds, `owtrackers_projects_v1[${i}].formVersions[${j}].publishedById`);
+      check(version.publishedById, accountIds, `owtrackers_projects_v1[${i}].formVersions[${j}].publishedById`);\n      if (version.projectId !== row.id) issues.push({ code: "FORM_VERSION_PROJECT_MISMATCH", path: `owtrackers_projects_v1[${i}].formVersions[${j}].projectId`, value: typeof version.projectId === "string" ? version.projectId : String(version.projectId) });
       check(version.sourceTemplateId, templateIds, `owtrackers_projects_v1[${i}].formVersions[${j}].sourceTemplateId`, true);
     });
   });
@@ -145,13 +145,13 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
       check(activity.userId, accountIds, `${key}[${i}].userId`);
       check(activity.projectId, projectIds, `${key}[${i}].projectId`, true);
       check(activity.taskId, taskIds, `${key}[${i}].taskId`, true);
-      check(activity.companyId, companyIds, `${key}[${i}].companyId`, true);
+      check(activity.companyId, companyIds, `${key}[${i}].companyId`, true);\n      check(activity.formVersionId, formVersionIds, `${key}[${i}].formVersionId`, true);
       check(activity.authorizationRequestId, outingIds, `${key}[${i}].authorizationRequestId`, true);
     });
   }
   for (const [key, value] of Object.entries(entries)) {
     if (!key.startsWith("owtrackers_shift_v2_") || !isObj(value) || !isObj(value.activeTimer)) continue;
-    check(value.activeTimer.authorizationRequestId, outingIds, `${key}.activeTimer.authorizationRequestId`, true);
+    check(value.activeTimer.authorizationRequestId, outingIds, `${key}.activeTimer.authorizationRequestId`, true);\n    check(value.activeTimer.formVersionId, formVersionIds, `${key}.activeTimer.formVersionId`, true);
   }
   const taskMap = entries.owtrackers_company_task_map_v1;
   if (isObj(taskMap)) {
