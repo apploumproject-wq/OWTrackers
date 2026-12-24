@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterBootstrapCollection, type BootstrapActor } from "../cloudflare/worker/data-bootstrap";
+import { filterBootstrapCollection, resolveAccessibleProjectIds, type BootstrapActor } from "../cloudflare/worker/data-bootstrap";
 import { resolveDataScope } from "../cloudflare/worker/data-scope";
 
 const accounts = [
@@ -24,7 +24,7 @@ function actor(role: BootstrapActor["role"], id: string, permissions: string[] =
     ]),
     permissions: new Set(permissions),
     planningAllowed,
-    accessibleProjectIds: new Set(["project-a"]),
+    accessibleProjectIds: resolveAccessibleProjectIds({ id, role, teamId: account?.teamId }, [\n      { id: "project-a", active: true, assignedTeamIds: ["team-a"], addedEmployeeIds: [], excludedEmployeeIds: [] },\n      { id: "project-b", active: true, assignedTeamIds: ["team-b"], addedEmployeeIds: [], excludedEmployeeIds: [] },\n    ], accounts, [\n      { id: "team-a", supervisorId: "sup-a" },\n      { id: "team-b", supervisorId: "sup-b" },\n    ]),
     accounts,
   };
 }
