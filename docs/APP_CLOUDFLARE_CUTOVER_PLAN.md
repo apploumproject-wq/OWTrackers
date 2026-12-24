@@ -7,6 +7,10 @@
 - App.tsx et storageService.ts utilisent encore localStorage comme source active. cloudflareDataService.ts est un client de lecture seule non raccordé au parcours principal.
 - Les tests CI exécutent maintenant un parcours complet sur D1 local via Wrangler. Aucun Worker, D1 distant, Pages ou secret de production n’a été provisionné.
 
+## Inventaire détaillé des mutations
+
+Le relevé des méthodes de `storageService.ts`, de leurs collections, des écritures composées et des lacunes d'API est conservé dans [docs/STORAGE_MUTATION_INVENTORY.md](./STORAGE_MUTATION_INVENTORY.md). Il sert de checklist avant toute connexion de l'interface : en particulier, les mutations composées doivent être une seule transaction D1 et les getters qui initialisent des valeurs locales ne doivent pas être synchronisés comme des actions utilisateur.
+
 ## Correspondance du stockage local
 
 | Clé / source locale | Stockage Cloudflare prévu | Nature |
