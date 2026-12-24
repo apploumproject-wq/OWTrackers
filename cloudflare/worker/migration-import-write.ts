@@ -110,7 +110,7 @@ export function buildImportChunkStatements(
       let profile: unknown = null;
       try { profile = JSON.parse(String(p.profile_json)); } catch { /* rejected below */ }
       if (p.id !== record.recordId || record.ownerUserId !== null || p.is_primary_admin !== 0 ||
-          typeof p.username !== "string" || p.username.trim().length < 2 || /\\s/.test(p.username) ||
+          typeof p.username !== "string" || p.username.trim().length < 2 || /\s/.test(p.username) ||
           p.username_normalized !== p.username.trim().toLowerCase() ||
           !validOptionalIdentifier(p.matricule, p.matricule_normalized) ||
           !validOptionalIdentifier(p.email, p.email_normalized) ||
