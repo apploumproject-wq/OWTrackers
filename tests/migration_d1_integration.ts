@@ -916,6 +916,75 @@ async function main() {
   }, cookie);
   assert.equal(deletedPlanningRow.response.status, 200, JSON.stringify(deletedPlanningRow.data));
   assert.equal(deletedPlanningRow.data.deleted, true);
+  const addPlanningDayBody = {
+    operationId: "operation-admin-planning-day-add-001",
+    dateYmd: "2026-12-22",
+  };
+  const addedPlanningDay = await api("/api/planning/day-row/add", "POST", addPlanningDayBody, cookie);
+  assert.equal(addedPlanningDay.response.status, 200, JSON.stringify(addedPlanningDay.data));
+  assert.equal(addedPlanningDay.data.count, 11);
+  const addedPlanningDayReplay = await api("/api/planning/day-row/add", "POST", addPlanningDayBody, cookie);
+  assert.equal(addedPlanningDayReplay.response.status, 200, JSON.stringify(addedPlanningDayReplay.data));
+  assert.equal(addedPlanningDayReplay.data.replayed, true);
+  for (const slotIndex of [10, 11]) {
+    const extraRow = await api("/api/planning/manual-row", "POST", {
+      ...planningRowBody,
+      operationId: `operation-admin-planning-extra-${slotIndex}-001`,
+      slotIndex,
+    }, cookie);
+    assert.equal(extraRow.response.status, 200, JSON.stringify(extraRow.data));
+  }
+  const deletedExtraPlanningRow = await api("/api/planning/manual-row/delete", "POST", {
+    operationId: "operation-admin-planning-extra-delete-001",
+    dateYmd: "2026-12-22",
+    slotIndex: 10,
+  }, cookie);
+  assert.equal(deletedExtraPlanningRow.response.status, 200, JSON.stringify(deletedExtraPlanningRow.data));
+  assert.equal(deletedExtraPlanningRow.data.count, 11);
+  const planningBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  assert.equal(planningBootstrap.response.status, 200, JSON.stringify(planningBootstrap.data));
+  assert.ok(planningBootstrap.data.data.planning_manual_rows.some((row: any) =>
+    row.dateYmd === "2026-12-22" && row.slotIndex === 10 && row.motif === "Remplacement"
+  ));
+
+  const grantPlanningAccess = await api("/api/planning/access", "POST", {
+    operationId: "operation-admin-planning-access-grant-001",
+    userId: importedEmployeeId,
+    authorized: true,
+  }, cookie);
+  assert.equal(grantPlanningAccess.response.status, 200, JSON.stringify(grantPlanningAccess.data));
+  const employeePlanningWrite = await api("/api/planning/manual-row", "POST", {
+    operationId: "operation-employee-planning-allowed-001",
+    weekStartYmd: "2026-12-21",
+    dateYmd: "2026-12-23",
+    slotIndex: 0,
+    matricule: "IMPORT-001",
+    employeeName: "Employee One",
+    startTime: "08:00",
+    endTime: "16:00",
+    motif: "Planning autorisé",
+    remplacant: "",
+  }, importedEmployeeCookie);
+  assert.equal(employeePlanningWrite.response.status, 200, JSON.stringify(employeePlanningWrite.data));
+  const revokePlanningAccess = await api("/api/planning/access", "POST", {
+    operationId: "operation-admin-planning-access-revoke-001",
+    userId: importedEmployeeId,
+    authorized: false,
+  }, cookie);
+  assert.equal(revokePlanningAccess.response.status, 200, JSON.stringify(revokePlanningAccess.data));
+  const employeePlanningDeniedAgain = await api("/api/planning/manual-row", "POST", {
+    operationId: "operation-employee-planning-revoked-001",
+    weekStartYmd: "2026-12-21",
+    dateYmd: "2026-12-23",
+    slotIndex: 1,
+    matricule: "IMPORT-001",
+    employeeName: "Employee One",
+    startTime: "08:00",
+    endTime: "16:00",
+    motif: "Accès révoqué",
+    remplacant: "",
+  }, importedEmployeeCookie);
+  assert.equal(employeePlanningDeniedAgain.response.status, 403);
 
   const importedSupervisorLogin = await api("/api/auth/login", "POST", {
     identifier: "IMPORT-002",
