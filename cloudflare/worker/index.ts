@@ -1084,6 +1084,9 @@ export default {
           if (fullName.length < 2 || fullName.length > 160) return json({ error: "invalid_full_name" }, 400);
           if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
           if (!allowedRoles.includes(role)) return json({ error: "invalid_role" }, 400);
+          if (actor.role === "manager" && role !== "employee" && role !== "supervisor") {
+            return json({ error: "forbidden" }, 403);
+          }
           if (password.length < 12 || password.length > 256) return json({ error: "password_too_short" }, 400);
 
           const identifiers = [username.toLowerCase(), matricule.toLowerCase(), email].filter(Boolean);
