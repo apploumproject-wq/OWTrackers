@@ -1,0 +1,90 @@
+# OWTrackers — Plan de bascule de l’application vers Cloudflare
+
+## État actuel
+
+- Le Worker et les migrations D1 disposent de l’authentification/session, de l’administration des comptes, du bootstrap en lecture seule et du protocole d’import/reprise/finalisation/rollback.
+- Le panneau CloudflareMigrationPanel est intégré aux paramètres administrateur, mais il sert uniquement à préparer et exécuter l’import. Il ne remplace pas la connexion principale de l’application.
+- App.tsx et storageService.ts utilisent encore localStorage comme source active. cloudflareDataService.ts est un client de lecture seule non raccordé au parcours principal.
+- Les tests CI exécutent maintenant un parcours complet sur D1 local via Wrangler. Aucun Worker, D1 distant, Pages ou secret de production n’a été provisionné.
+
+## Correspondance du stockage local
+
+| Clé / source locale | Stockage Cloudflare prévu | Nature |
+|---|---|---|
+| ACCOUNTS | table users | comptes, rôles, statut et hash de mot de passe |
+| ACTIVITIES_PREFIX | app_records / activities | activités d’un employé |
+| SHIFT_STATE_PREFIX | app_records / shift_states | état de session de travail d’un employé |
+| ADMIN_CONFIG | app_records / admin_config | configuration globale |
+| SCHEDULES | app_records / schedules | horaires |
+| OUTING_REQUESTS | app_records / outing_requests | demandes de sortie |
+| COMPANIES | app_records / companies | référentiel clients/entreprises |
+| TASKS | app_records / tasks | référentiel des tâches |
+| COMPANY_TASK_MAP | app_records / company_task_map | association entreprises-tâches |
+| TEAMS | app_records / teams | équipes et responsables |
+| SUPERVISOR_PERMS | table supervisor_permissions | permissions configurables des superviseurs |
+| REFERENCE_TIMES | app_records / reference_times | temps de référence |
+| OBJECTIVES | app_records / objectives | objectifs individuels ou d’équipe |
+| QUALITY_CRITERIA | app_records / quality_criteria | critères qualité |
+| QUALITY_CONTROLS | app_records / quality_records | contrôles qualité |
+| CORRECTION_REQUESTS | app_records / correction_requests | demandes de correction |
+| AUDIT_LOGS | app_records / legacy_audit_logs à l’import ; table audit_logs pour les événements serveur | historique importé et audit de sécurité |
+| PROJECTS | app_records / projects | projets et affectations |
+| FORM_TEMPLATES | app_records / form_templates | modèles de formulaires |
+| LEAVES | app_records / leaves | congés |
+| PLANNING_MANUAL_ROWS | app_records / planning_manual_rows | lignes de planning manuel |
+| PLANNING_DAY_ROW_COUNTS | app_records / planning_day_counts | compteurs journaliers agrégés |
+| PLANNING_ACCESS_USERS | table planning_access | autorisation d’accès au planning |
+| SESSION_USER_ID | cookie de session HttpOnly Cloudflare | session, plus de session principale dans localStorage |
+| SYSTEM_INITIALIZED / LEGACY_PURGED_V2 | état local transitoire, puis supprimable après cutover validé | drapeaux techniques |
+| THEME_USER_PREFIX / LAST_THEME | localStorage | préférence d’interface non métier |
+
+Les clés de thème ne sont pas des données métier et peuvent rester locales. Les données de comptes, de planning, de production, de qualité et de gestion ne doivent pas être considérées comme synchronisées tant que leur écriture serveur n’est pas confirmée.
+
+## Règles d’autorisation à conserver
+
+- Les contrôles d’accès doivent rester côté Worker. Les permissions affichées dans React ne sont qu’une aide d’interface.
+- Admin et manager ont actuellement un périmètre global dans data-scope.ts ; les superviseurs sont limités aux équipes et employés qui leur sont affectés ; les employés restent limités à leurs propres données.
+- Les règles de lecture de data-bootstrap.ts ne suffisent pas à autoriser une écriture. Chaque mutation devra avoir sa propre règle par collection, rôle, propriétaire et état du compte.
+- Un employé ne doit jamais pouvoir choisir un autre ownerUserId dans une requête. Le Worker doit dériver ou vérifier le propriétaire depuis la session et les relations persistées.
+- Les événements d’audit de sécurité doivent être générés par le Worker. Le client ne doit pas pouvoir fabriquer ou modifier la table audit_logs.
+- Les mises à jour doivent utiliser une version/updated_at attendue afin de détecter les modifications concurrentes plutôt que d’écraser silencieusement les données d’un autre appareil.
+
+## API d’écriture à construire
+
+1. Définir une allowlist serveur des collections modifiables et des champs acceptés par collection.
+2. Définir une API de mutations atomiques permettant plusieurs opérations liées dans une seule transaction D1 : insert, update avec version attendue et delete avec version attendue.
+3. Séparer les tables spécialisées users, supervisor_permissions et planning_access des collections app_records.
+4. Vérifier les propriétaires, équipes, projets, permissions et relations depuis D1 ; ignorer les revendications de rôle ou de périmètre envoyées par le navigateur.
+5. Refuser toute mutation pendant une migration running/failed, y compris au niveau SQL pour protéger les courses entre requêtes.
+6. Ajouter les réponses de conflit explicites afin que l’interface puisse recharger les données et demander une résolution plutôt que perdre une mise à jour.
+
+## Parcours client à construire
+
+1. Ajouter un dépôt de données distant derrière une interface commune, sans modifier tout de suite le comportement local.
+2. Ajouter une connexion Cloudflare principale avec cookie HttpOnly et bootstrap distant ; le panneau de migration conserve sa session distincte jusqu’au cutover.
+3. Charger le bootstrap et comparer les données distantes avec les données locales en mode lecture seule.
+4. Migrer progressivement les actions de storageService vers le dépôt distant et traiter les erreurs réseau/conflits explicitement.
+5. Ajouter une file hors ligne uniquement après définition claire des règles de reprise et d’idempotence ; ne pas déclarer une mutation réussie avant confirmation serveur.
+6. Garder une possibilité de retour au mode local pendant la période de validation, sans écraser ni supprimer la sauvegarde source.
+
+## Ordre de réalisation
+
+- Phase A : documenter les mutations actuelles de storageService et leur propriétaire/permission.
+- Phase B : implémenter et tester les mutations serveur pour les référentiels globaux et l’administration.
+- Phase C : implémenter les écritures employé et les transitions de temps/activité, qui sont les flux les plus sensibles à la concurrence.
+- Phase D : implémenter planning, congés, sorties, qualité, corrections et projets avec les périmètres superviseur/manager.
+- Phase E : raccorder progressivement App.tsx au dépôt distant, d’abord en lecture seule puis en écriture contrôlée.
+- Phase F : tests multi-comptes/multi-appareils sur D1 de staging dans le compte Cloudflare distinct d’OWTrackers.
+- Phase G : bascule production seulement après validation et confirmation explicite. Ne pas réutiliser le compte Cloudflare de TLMail.
+
+## Critères avant cutover
+
+- Toutes les collections métier utilisées par l’interface ont un endpoint serveur et une règle d’autorisation testée.
+- Les écritures simultanées ne s’écrasent pas silencieusement ; les conflits sont détectés.
+- Les flux employés (timer, pauses, activités, historique) survivent à une fermeture du navigateur et à une connexion depuis un autre appareil.
+- Les règles admin/manager/supervisor/employee sont testées avec plusieurs comptes et équipes.
+- Le bootstrap et les mutations ont été testés sur D1 distant de staging.
+- Les sauvegardes, l’import et le rollback sont vérifiés ; aucune donnée locale n’est supprimée avant validation.
+- Le compte Cloudflare utilisé est celui dédié à OWTrackers, distinct de TLMail.
+
+**Aucune bascule générale ne doit être activée tant que ces critères ne sont pas remplis.**
