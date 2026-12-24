@@ -400,8 +400,8 @@ test("planning client exposes manual row, day count and access mutations", async
       "/api/planning/access",
     ]);
     assert.equal(requests[1].body.dateYmd, "2026-12-22");
-    assert.equal(requests[2].body.slotIndex, 10);
-    assert.equal(requests[3].body.authorized, true);
+    assert.equal(requests[3].body.slotIndex, 10);
+    assert.equal(requests[4].body.authorized, true);
   } finally {
     globalThis.fetch = originalFetch;
   }
