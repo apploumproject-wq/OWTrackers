@@ -726,6 +726,7 @@ export default {
         const scope = resolveDataScope({
           id: actor.id,
           role: actor.role as ScopeRole,
+          accountStatus: actor.account_status,
           teamId: actorTeamId,
           supervisorId: typeof actorProfile.supervisorId === "string" ? actorProfile.supervisorId : null,
         }, accounts, teams);
