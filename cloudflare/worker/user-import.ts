@@ -146,7 +146,9 @@ export function buildExcelUserImportPlan(
   const createdAccounts: ExcelUserImportPlan["createdAccounts"] = [];
   const rejectedItems: RejectedExcelImportItem[] = [];
 
-  rows.forEach((row, index) => {
+  rows.forEach((inputRow, index) => {
+    const validRow = Boolean(inputRow && typeof inputRow === "object" && !Array.isArray(inputRow));
+    const row: ExcelUserImportRow = validRow ? inputRow : {};
     const rowNumber = Number.isSafeInteger(row.rowNumber) && Number(row.rowNumber) > 0 ? Number(row.rowNumber) : index + 1;
     const cleanName = String(row.fullName ?? "").trim().replace(/\s+/g, " ");
     const cleanMatricule = String(row.matricule ?? "").trim();
@@ -155,6 +157,10 @@ export function buildExcelUserImportPlan(
       rowNumber, fullName: cleanName, matricule: cleanMatricule, reason,
     });
 
+    if (!validRow) {
+      reject("Ligne invalide.");
+      return;
+    }
     if (cleanName.length < 2) {
       reject("Nom complet invalide.");
       return;
