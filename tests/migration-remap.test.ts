@@ -12,6 +12,7 @@ test("remaps known user references while preserving business record IDs and sour
     ],
     owtrackers_teams_v2: [{ id: "team-1", supervisorId: "local-sup" }],
     owtrackers_schedules_v2: [{ userId: "local-agent", teamId: "team-1" }],
+    owtrackers_planning_access_users_v1: ["local-agent", "local-sup"],
     owtrackers_leaves_v1: [{
       id: "leave-1", employeeId: "local-agent", createdById: "local-agent",
       history: [{ id: "trace-1", actorId: "local-admin" }],
@@ -29,6 +30,7 @@ test("remaps known user references while preserving business record IDs and sour
   assert.equal(result.valid, true, JSON.stringify(result.issues));
   assert.equal(JSON.stringify(source), before, "input must remain unchanged");
   assert.equal((result.entries.owtrackers_accounts_v2 as any[])[1].id, "cloud-agent");
+  assert.deepEqual(result.entries.owtrackers_planning_access_users_v1, ["cloud-agent", "cloud-sup"]);
   assert.equal((result.entries.owtrackers_accounts_v2 as any[])[1].supervisorId, "cloud-sup");
   assert.equal((result.entries.owtrackers_teams_v2 as any[])[0].id, "team-1");
   assert.equal((result.entries.owtrackers_teams_v2 as any[])[0].supervisorId, "cloud-sup");
