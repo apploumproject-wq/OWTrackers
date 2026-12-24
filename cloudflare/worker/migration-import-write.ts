@@ -13,6 +13,9 @@ const APP_COLLECTIONS = new Set([
   "objectives", "quality_criteria", "quality_records", "correction_requests",
   "legacy_audit_logs", "projects", "form_templates", "leaves", "planning_manual_rows",
   "activities", "shift_states",
+  // These global objects are explicitly normalized by migration-import-plan.ts
+  // into stable rows before reaching this generic INSERT-only writer.
+  "admin_config", "company_task_map", "planning_day_counts",
 ]);
 
 function requiredString(value: unknown, code: string): string {
