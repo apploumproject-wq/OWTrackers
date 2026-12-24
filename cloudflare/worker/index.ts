@@ -4855,8 +4855,8 @@ export default {
             !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(plannedStart) ||
             !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(plannedEnd) || plannedEnd <= plannedStart ||
             !Array.isArray(restDays) || restDays.length > 7 ||
-            restDays.some((day) => !["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"].includes(String(day))) ||
-            new Set(restDays).size !== restDays.length || typeof isCustom !== "boolean" ||
+            restDays.some((day) => typeof day !== "string" || !day.trim() || day.trim().length > 30) ||
+            new Set(restDays.map((day) => String(day).trim().toLowerCase())).size !== restDays.length || typeof isCustom !== "boolean" ||
             typeof exceptionNote !== "string" || exceptionNote.length > 500) {
           return json({ error: "invalid_employee_schedule" }, 400);
         }
