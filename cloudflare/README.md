@@ -71,6 +71,8 @@ La route `/api/migration/preview` est réservée à un administrateur connecté.
 
 Ce plan reste un aperçu uniquement : aucune ligne utilisateur ou métier n'est créée, modifiée ou supprimée. L'import réel nécessitera encore un écran de confirmation, un mapping d'identifiants stable pour toutes les relations, un traitement par lots idempotent et une procédure de reprise testée.
 
+`cloudflare/worker/migration-remap.ts` ajoute une transformation pure et déterministe qui accepte une table source→destination explicitement confirmée. Elle remappe les identifiants de comptes et les références connues (superviseurs, équipes, horaires, demandes de sortie, qualité, corrections, congés et traces, objectifs individuels, affectations de projets, auteurs de versions de formulaire, accès planning et clés de stockage par utilisateur). Les IDs des enregistrements métier sont conservés. Les références utilisateur non résolues, les structures invalides et les collisions de clés bloquent le résultat ; les permissions superviseur globales ne sont pas traitées comme des IDs. Le module n'est pas encore appelé par la route de prévisualisation et n'effectue aucune écriture.
+
 ## API de données — bootstrap en lecture seule
 
 Le Worker expose maintenant `GET /api/data/bootstrap` pour préparer la lecture centralisée depuis D1. Cette route :
