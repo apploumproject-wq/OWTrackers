@@ -3689,6 +3689,238 @@ export default {
         return json(responseBody);
       }
 
+      if (request.method === "POST" && path === "/api/quality-controls/review") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJsonLimited(request, 200_000);
+        if (!body.value) return json({ error: body.error ?? "invalid_json" }, body.error === "body_too_large" ? 413 : 400);
+        const operationId = body.value.operationId;
+        const qualityRecordId = typeof body.value.qualityRecordId === "string" ? body.value.qualityRecordId.trim() : "";
+        const status = body.value.status;
+        const observations = typeof body.value.observations === "string" ? body.value.observations.trim() : "";
+        const rawCriteriaResults = body.value.criteriaResults;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!qualityRecordId || !["valide", "valide_observation", "a_corriger", "rejete"].includes(String(status))) {
+          return json({ error: "invalid_quality_review" }, 400);
+        }
+        if (observations.length > 2000 || !Array.isArray(rawCriteriaResults) || rawCriteriaResults.length > 100) {
+          return json({ error: "invalid_quality_review" }, 400);
+        }
+        const requestDigest = await digestDataMutationRequest([{
+          qualityRecordId, status, criteriaResults: rawCriteriaResults, observations,
+        }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+
+        const permissionRows = await env.DB.prepare(
+          "SELECT permission, enabled FROM supervisor_permissions"
+        ).all<{ permission: string; enabled: number }>();
+        const permissions = resolveEffectivePermissions(
+          actor.role as "admin" | "manager" | "supervisor" | "employee",
+          permissionRows.results ?? [],
+        );
+        if (!permissions.includes("manage:quality")) return json({ error: "forbidden" }, 403);
+
+        const qcRow = await env.DB.prepare(
+          "SELECT payload, updated_at, owner_user_id FROM app_records WHERE collection = 'quality_records' AND record_id = ?"
+        ).bind(qualityRecordId).first<{ payload: string; updated_at: string; owner_user_id: string | null }>();
+        if (!qcRow || !qcRow.owner_user_id) return json({ error: "quality_record_not_found" }, 404);
+        let qualityRecord: Record<string, unknown>;
+        try {
+          qualityRecord = JSON.parse(qcRow.payload) as Record<string, unknown>;
+        } catch {
+          return json({ error: "invalid_quality_record" }, 500);
+        }
+        if (!qualityRecord || qualityRecord.id !== qualityRecordId ||
+            qualityRecord.employeeId !== qcRow.owner_user_id ||
+            !["en_attente", "valide", "valide_observation", "a_corriger", "rejete"].includes(String(qualityRecord.status))) {
+          return json({ error: "invalid_quality_record" }, 500);
+        }
+
+        if (actor.role === "supervisor") {
+          if (typeof qualityRecord.projectId !== "string" || !qualityRecord.projectId) {
+            return json({ error: "forbidden" }, 403);
+          }
+          let actorProfile: Record<string, unknown>;
+          try {
+            actorProfile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          } catch {
+            return json({ error: "invalid_user_profile" }, 500);
+          }
+          const projectRow = await env.DB.prepare(
+            "SELECT payload FROM app_records WHERE collection = 'projects' AND record_id = ? AND owner_user_id IS NULL"
+          ).bind(qualityRecord.projectId).first<{ payload: string }>();
+          if (!projectRow) return json({ error: "forbidden" }, 403);
+          let project: Record<string, unknown>;
+          try {
+            project = JSON.parse(projectRow.payload) as Record<string, unknown>;
+          } catch {
+            return json({ error: "invalid_project_data" }, 500);
+          }
+          const teamId = typeof actorProfile.teamId === "string" ? actorProfile.teamId : "";
+          const assignedTeamIds = Array.isArray(project.assignedTeamIds) ? project.assignedTeamIds : [];
+          const addedEmployeeIds = Array.isArray(project.addedEmployeeIds) ? project.addedEmployeeIds : [];
+          const excludedEmployeeIds = Array.isArray(project.excludedEmployeeIds) ? project.excludedEmployeeIds : [];
+          const projectAccessible = project.active === true &&
+            (addedEmployeeIds.includes(actor.id) ||
+              Boolean(teamId && assignedTeamIds.includes(teamId) && !excludedEmployeeIds.includes(actor.id)));
+          if (!projectAccessible) return json({ error: "forbidden" }, 403);
+        }
+
+        const criterionRows = await env.DB.prepare(
+          "SELECT payload FROM app_records WHERE collection = 'quality_criteria' AND owner_user_id IS NULL"
+        ).all<{ payload: string }>();
+        const criteria = new Map<string, string>();
+        try {
+          for (const row of criterionRows.results ?? []) {
+            const criterion = JSON.parse(row.payload) as Record<string, unknown>;
+            if (typeof criterion.id === "string" && typeof criterion.label === "string" && criterion.active === true) {
+              criteria.set(criterion.id, criterion.label);
+            }
+          }
+        } catch {
+          return json({ error: "invalid_quality_criteria" }, 500);
+        }
+        const seenCriteria = new Set<string>();
+        const criteriaResults: Array<{ criterionId: string; label: string; rating: string }> = [];
+        for (const raw of rawCriteriaResults) {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return json({ error: "invalid_quality_criterion_result" }, 400);
+          const result = raw as Record<string, unknown>;
+          const criterionId = typeof result.criterionId === "string" ? result.criterionId : "";
+          const rating = result.rating;
+          const label = criteria.get(criterionId);
+          if (!criterionId || seenCriteria.has(criterionId) ||
+              !["conforme", "non_conforme", "non_applicable"].includes(String(rating)) ||
+              !label) return json({ error: "invalid_quality_criterion_result" }, 400);
+          seenCriteria.add(criterionId);
+          criteriaResults.push({ criterionId, label, rating: String(rating) });
+        }
+
+        const activityRow = await env.DB.prepare(
+          "SELECT payload, updated_at FROM app_records WHERE collection = 'activities' AND record_id = ? AND owner_user_id = ?"
+        ).bind(String(qualityRecord.activityId), qcRow.owner_user_id).first<{ payload: string; updated_at: string }>();
+        if (!activityRow) return json({ error: "quality_activity_not_found" }, 500);
+        let activity: Record<string, unknown>;
+        try {
+          activity = JSON.parse(activityRow.payload) as Record<string, unknown>;
+        } catch {
+          return json({ error: "invalid_quality_activity" }, 500);
+        }
+        if (activity.id !== qualityRecord.activityId || activity.userId !== qcRow.owner_user_id) {
+          return json({ error: "invalid_quality_activity" }, 500);
+        }
+        const previousActorUpdatedAt = Date.parse(actor.updated_at);
+        const previousQcUpdatedAt = Date.parse(qcRow.updated_at);
+        const previousActivityUpdatedAt = Date.parse(activityRow.updated_at);
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousActorUpdatedAt) ? previousActorUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousQcUpdatedAt) ? previousQcUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousActivityUpdatedAt) ? previousActivityUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const updatedQualityRecord = {
+          ...qualityRecord,
+          status,
+          criteriaResults,
+          observations,
+          controllerName: actor.full_name,
+          controlledAt: now,
+        };
+        const updatedActivity = {
+          ...activity,
+          status: status === "valide" || status === "valide_observation" ? "valide" : "en_controle",
+        };
+        const responseBody = { qualityRecord: updatedQualityRecord, activity: updatedActivity };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'quality_records' AND record_id = ? AND owner_user_id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(updatedQualityRecord), now, actor.id, qualityRecordId, qcRow.owner_user_id, qcRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'activities' AND record_id = ? AND owner_user_id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(updatedActivity), now, actor.id, String(qualityRecord.activityId), qcRow.owner_user_id, activityRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'quality.review', 'quality_control', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, qualityRecordId,
+            JSON.stringify(qualityRecord), JSON.stringify(updatedQualityRecord), observations, now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("QUALITY_REVIEW_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "quality_review_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
       // Read-only, role-filtered bootstrap. Collection names are fixed here;
       // callers cannot choose arbitrary D1 collections or bypass row filtering.
       if (request.method === "GET" && path === "/api/data/bootstrap") {
