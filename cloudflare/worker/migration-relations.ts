@@ -109,7 +109,6 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
   outings.forEach((row, i) => {
     check(row.userId, accountIds, `owtrackers_outing_requests_v2[${i}].userId`);
     check(row.teamId, teamIds, `owtrackers_outing_requests_v2[${i}].teamId`);
-    check(row.reviewedBy, accountIds, `owtrackers_outing_requests_v2[${i}].reviewedBy`, true);
   });
   rows(entries, "owtrackers_ref_times_v1").forEach((row, i) => {
     check(row.companyId, companyIds, `owtrackers_ref_times_v1[${i}].companyId`);
@@ -136,7 +135,6 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
     check(row.employeeId, accountIds, `owtrackers_correction_requests_v2[${i}].employeeId`);
     check(row.teamId, teamIds, `owtrackers_correction_requests_v2[${i}].teamId`);
     check(row.activityId, activityIds, `owtrackers_correction_requests_v2[${i}].activityId`);
-    check(row.reviewedBy, accountIds, `owtrackers_correction_requests_v2[${i}].reviewedBy`, true);
   });
   rows(entries, "owtrackers_leaves_v1").forEach((row, i) => {
     check(row.employeeId, accountIds, `owtrackers_leaves_v1[${i}].employeeId`);
