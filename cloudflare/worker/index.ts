@@ -1075,10 +1075,14 @@ export default {
           const role = typeof body.role === "string" ? body.role : "";
           const password = typeof body.password === "string" ? body.password : "";
           const allowedRoles = ["admin", "manager", "supervisor", "employee"];
-          if (!validUsername(username)) return json({ error: "invalid_username" }, 400);
-          if (matricule && (matricule.length > 80 || /\s/.test(matricule))) return json({ error: "invalid_matricule" }, 400);
+          if (username && !validUsername(username)) return json({ error: "invalid_username" }, 400);
+          if (role === "admin" && !validUsername(username)) return json({ error: "invalid_username" }, 400);
+          if (role !== "admin" && (!matricule || matricule.length > 80 || /\\s/.test(matricule))) {
+            return json({ error: "invalid_matricule" }, 400);
+          }
+          if (matricule && (matricule.length > 80 || /\\s/.test(matricule))) return json({ error: "invalid_matricule" }, 400);
           if (fullName.length < 2 || fullName.length > 160) return json({ error: "invalid_full_name" }, 400);
-          if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
+          if (email && (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
           if (!allowedRoles.includes(role)) return json({ error: "invalid_role" }, 400);
           if (password.length < 12 || password.length > 256) return json({ error: "password_too_short" }, 400);
 
@@ -1090,15 +1094,53 @@ export default {
 
           const profileInput = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
             ? body.profile as Record<string, unknown> : {};
+          const scheduledRole = role === "employee" || role === "supervisor";
+          const teamId = scheduledRole && typeof profileInput.teamId === "string" ? profileInput.teamId.trim().slice(0, 120) : "";
+          const supervisorId = role === "employee" && typeof profileInput.supervisorId === "string"
+            ? profileInput.supervisorId.trim().slice(0, 120) : "";
+          const plannedStart = typeof profileInput.plannedStart === "string" ? profileInput.plannedStart.slice(0, 5) : "08:30";
+          const plannedEnd = typeof profileInput.plannedEnd === "string" ? profileInput.plannedEnd.slice(0, 5) : "17:00";
+          const validClock = (value: string) => /^([01]\\d|2[0-3]):[0-5]\\d$/.test(value);
+          if (!validClock(plannedStart) || !validClock(plannedEnd)) return json({ error: "invalid_schedule_time" }, 400);
+          const validDays = new Set(["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]);
+          const rawRestDays = Array.isArray(profileInput.restDays)
+            ? profileInput.restDays.filter((day): day is string => typeof day === "string")
+            : [];
+          if (rawRestDays.some((day) => !validDays.has(day))) return json({ error: "invalid_rest_days" }, 400);
+          const restDays = Array.from(new Set(rawRestDays.length ? rawRestDays : ["Samedi", "Dimanche"]));
+
+          let teamName = "";
+          if (teamId) {
+            const teamRow = await env.DB.prepare(
+              "SELECT payload FROM app_records WHERE collection = 'teams' AND record_id = ? AND owner_user_id IS NULL"
+            ).bind(teamId).first<{ payload: string }>();
+            if (!teamRow) return json({ error: "invalid_team" }, 400);
+            try {
+              const teamPayload = JSON.parse(teamRow.payload) as Record<string, unknown>;
+              teamName = typeof teamPayload.name === "string" ? teamPayload.name : "";
+            } catch {
+              return json({ error: "invalid_team" }, 400);
+            }
+            if (supervisorId && teamPayloadSupervisorMismatch(teamName, teamId)) {
+              return json({ error: "invalid_team" }, 400);
+            }
+          }
+          if (supervisorId) {
+            const supervisor = await env.DB.prepare(
+              "SELECT id FROM users WHERE id = ? AND account_status = 'actif'"
+            ).bind(supervisorId).first<{ id: string }>();
+            if (!supervisor) return json({ error: "invalid_supervisor" }, 400);
+          }
+
           const profile = {
             jobTitle: typeof profileInput.jobTitle === "string" ? profileInput.jobTitle.slice(0, 120) : "",
             hireDate: typeof profileInput.hireDate === "string" ? profileInput.hireDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
             site: typeof profileInput.site === "string" ? profileInput.site.slice(0, 120) : "",
-            teamId: typeof profileInput.teamId === "string" ? profileInput.teamId.slice(0, 120) : "",
-            supervisorId: typeof profileInput.supervisorId === "string" ? profileInput.supervisorId.slice(0, 120) : "",
-            plannedStart: typeof profileInput.plannedStart === "string" ? profileInput.plannedStart.slice(0, 5) : "08:30",
-            plannedEnd: typeof profileInput.plannedEnd === "string" ? profileInput.plannedEnd.slice(0, 5) : "18:00",
-            restDays: Array.isArray(profileInput.restDays) ? profileInput.restDays.filter((day): day is string => typeof day === "string").slice(0, 7) : [],
+            teamId,
+            supervisorId,
+            plannedStart,
+            plannedEnd,
+            restDays,
             status: "absent",
             dossiersToday: 0,
             presenceSecondsToday: 0,
@@ -1110,26 +1152,69 @@ export default {
           const userId = "usr_" + hex(crypto.getRandomValues(new Uint8Array(16)));
           const now = new Date().toISOString();
           const passwordHash = await hashPassword(password);
+          const statements = [
+            env.DB.prepare(
+              "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', 0, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+            ).bind(userId, username || null, username ? username.toLowerCase() : null, matricule || null,
+              matricule ? matricule.toLowerCase() : null, email || null, email || null, fullName, role,
+              passwordHash, JSON.stringify(profile), now, now),
+            env.DB.prepare(`
+              INSERT INTO users (
+                id, username, username_normalized, matricule, matricule_normalized,
+                email, email_normalized, full_name, role, account_status, is_primary_admin,
+                password_hash, profile_json, created_at, updated_at
+              )
+              SELECT id, username, username_normalized, matricule, matricule_normalized,
+                email, email_normalized, full_name, role, account_status, is_primary_admin,
+                password_hash, profile_json, created_at, updated_at
+              FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+            `).bind(),
+          ];
+          if (scheduledRole && matricule) {
+            const schedule = {
+              userId, employeeName: fullName, matricule, teamId, teamName,
+              plannedStart, plannedEnd, restDays, isCustom: false,
+            };
+            statements.push(env.DB.prepare(
+              "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'schedules', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) AND (? = '' OR EXISTS (SELECT 1 FROM app_records WHERE collection = 'teams' AND record_id = ? AND owner_user_id IS NULL))"
+            ).bind(userId, userId, JSON.stringify(schedule), now, now, actor.id, userId, teamId, teamId));
+            statements.push(env.DB.prepare(`
+              INSERT INTO users (
+                id, username, username_normalized, matricule, matricule_normalized,
+                email, email_normalized, full_name, role, account_status, is_primary_admin,
+                password_hash, profile_json, created_at, updated_at
+              )
+              SELECT id, username, username_normalized, matricule, matricule_normalized,
+                email, email_normalized, full_name, role, account_status, is_primary_admin,
+                password_hash, profile_json, created_at, updated_at
+              FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+            `).bind());
+          }
+          statements.push(env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) SELECT ?, ?, ?, 'user', ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, "user.create", userId,
+            JSON.stringify({ username: username || null, matricule: matricule || null, email: email || null, fullName, role, accountStatus: "actif" }), now, userId));
+
           try {
-            await env.DB.batch([
-              env.DB.prepare(
-                "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', 0, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
-              ).bind(userId, username, username.toLowerCase(), matricule || null, matricule ? matricule.toLowerCase() : null,
-                email || null, email || null, fullName, role, passwordHash, JSON.stringify(profile), now, now),
-              env.DB.prepare(
-                "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) SELECT ?, ?, ?, 'user', ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
-              ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, "user.create", userId,
-                JSON.stringify({ username, matricule: matricule || null, email: email || null, fullName, role, accountStatus: "actif" }), now, userId),
-            ]);
+            const results = await env.DB.batch(statements);
+            if (results.some((result) => Boolean(result && typeof result === "object" &&
+                "success" in result && (result as { success?: unknown }).success === false))) {
+              throw new Error("USER_CREATE_BATCH_FAILED");
+            }
           } catch (error) {
             const message = error instanceof Error ? error.message : "";
-            if (/unique|constraint/i.test(message)) return json({ error: "identifier_already_used" }, 409);
+            if (/unique|constraint/i.test(message)) return json({ error: "user_creation_conflict" }, 409);
             throw error;
           }
           const created = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first<{ id: string }>();
           if (!created) return json({ error: "migration_in_progress" }, 503);
+          const createdSchedule = scheduledRole
+            ? await env.DB.prepare("SELECT record_id FROM app_records WHERE collection = 'schedules' AND record_id = ? AND owner_user_id = ?")
+              .bind(userId, userId).first<{ record_id: string }>()
+            : null;
+          if (scheduledRole && !createdSchedule) return json({ error: "user_schedule_not_created" }, 500);
           return json({ user: {
-            ...profile, id: userId, username, matricule: matricule || undefined,
+            ...profile, id: userId, username: username || undefined, matricule: matricule || undefined,
             email: email || undefined, fullName, role, accountStatus: "actif", isPrimaryAdmin: false,
           } }, 201);
         }
