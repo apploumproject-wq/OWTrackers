@@ -341,6 +341,7 @@ export default {
              AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))`
         ).bind(userId, username, username.toLowerCase(), email || null, email || null, fullName, passwordHash, JSON.stringify(profile)).run();
         if (!inserted.success || (inserted.meta?.changes ?? 0) !== 1) {
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
           return json({ error: "L’initialisation est déjà effectuée." }, 409);
         }
         const token = bytesToBase64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
@@ -613,6 +614,8 @@ export default {
             if (/unique|constraint/i.test(message)) return json({ error: "identifier_already_used" }, 409);
             throw error;
           }
+          const created = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first<{ id: string }>();
+          if (!created) return json({ error: "migration_in_progress" }, 503);
           return json({ user: {
             ...profile, id: userId, username, matricule: matricule || undefined,
             email: email || undefined, fullName, role, accountStatus: "actif", isPrimaryAdmin: false,
@@ -721,7 +724,7 @@ export default {
             userId, JSON.stringify(before), JSON.stringify(after), now, userId, now),
         ];
         if (password || accountStatus !== "actif") {
-          statements.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, userId));
+          statements.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?)").bind(now, userId, userId, now));
         }
         try {
           await env.DB.batch(statements);
@@ -730,6 +733,8 @@ export default {
           if (/unique|constraint/i.test(message)) return json({ error: "identifier_already_used" }, 409);
           throw error;
         }
+        const updated = await env.DB.prepare("SELECT id FROM users WHERE id = ? AND updated_at = ?").bind(userId, now).first<{ id: string }>();
+        if (!updated) return json({ error: "migration_in_progress" }, 503);
         return json({ ok: true, user: { ...profile, id: userId, ...after, isPrimaryAdmin: target.is_primary_admin === 1 } });
       }
 
@@ -952,6 +957,8 @@ export default {
               .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.supervisor_permissions.update", "permission_set", "supervisor", JSON.stringify(before), JSON.stringify(enabled), now),
           ];
           await env.DB.batch(statements);
+          const applied = await env.DB.prepare("SELECT COUNT(*) AS total FROM supervisor_permissions WHERE updated_at = ?").bind(now).first<{ total: number }>();
+          if ((applied?.total ?? 0) !== configurable.length) return json({ error: "migration_in_progress" }, 503);
           return json({ ok: true, enabled });
         }
 
@@ -979,8 +986,10 @@ export default {
             env.DB.prepare("INSERT INTO planning_access (user_id, enabled, updated_at, updated_by) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at, updated_by = excluded.updated_by WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))")
               .bind(userId, body.enabled ? 1 : 0, now, actor.id),
             env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM planning_access WHERE user_id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))")
-              .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.planning.update", "user", userId, JSON.stringify({ enabled: old?.enabled === 1 }), JSON.stringify({ enabled: body.enabled }), now),
+              .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.planning.update", "user", userId, JSON.stringify({ enabled: old?.enabled === 1 }), JSON.stringify({ enabled: body.enabled }), now, userId, now),
           ]);
+          const applied = await env.DB.prepare("SELECT user_id FROM planning_access WHERE user_id = ? AND updated_at = ?").bind(userId, now).first<{ user_id: string }>();
+          if (!applied) return json({ error: "migration_in_progress" }, 503);
           return json({ ok: true, userId, enabled: body.enabled });
         }
       }
