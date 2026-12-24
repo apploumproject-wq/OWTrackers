@@ -716,6 +716,21 @@ async function main() {
   const startedTreatmentReplay = await api("/api/shift/start-treatment", "POST", startTreatmentBody, importedEmployeeCookie);
   assert.equal(startedTreatmentReplay.response.status, 200, JSON.stringify(startedTreatmentReplay.data));
   assert.equal(startedTreatmentReplay.data.replayed, true);
+  const updateActiveBody = {
+    operationId: "operation-imported-employee-update-active-001",
+    patch: { customResponses: { "field-assignment-1": "DOSSIER-123" } },
+  };
+  const updatedActive = await api("/api/shift/update-active", "POST", updateActiveBody, importedEmployeeCookie);
+  assert.equal(updatedActive.response.status, 200, JSON.stringify(updatedActive.data));
+  assert.equal(updatedActive.data.shiftState.activeTimer.customResponses["field-assignment-1"], "DOSSIER-123");
+  const updatedActiveReplay = await api("/api/shift/update-active", "POST", updateActiveBody, importedEmployeeCookie);
+  assert.equal(updatedActiveReplay.response.status, 200, JSON.stringify(updatedActiveReplay.data));
+  assert.equal(updatedActiveReplay.data.replayed, true);
+  const invalidActivePatch = await api("/api/shift/update-active", "POST", {
+    operationId: "operation-imported-employee-invalid-active-patch-001",
+    patch: { customResponses: { "unknown-field": "not allowed" } },
+  }, importedEmployeeCookie);
+  assert.equal(invalidActivePatch.response.status, 400);
   const absentWhileTimerActive = await api("/api/shift/transition", "POST", {
     operationId: "operation-imported-employee-absent-while-active-001",
     status: "absent",
