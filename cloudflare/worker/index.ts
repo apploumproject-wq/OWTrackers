@@ -16,6 +16,7 @@ import { hasBlockingMigration } from "./migration-write-guard";
 import { buildGlobalDataMutationStatements, type DataMutationRequest, type ExistingDataMutationRecord } from "./data-mutations";
 import { digestDataMutationRequest, isValidDataMutationOperationId, saltedMutationFingerprint } from "./data-mutation-idempotency";
 import { buildUserProjectAssignmentStatements, type UserProjectAssignmentRow } from "./user-project-assignments";
+import { buildExcelUserImportPlan, type ExcelUserImportRow, type ExistingImportUser } from "./user-import";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -1638,6 +1639,190 @@ export default {
             "SELECT record_id FROM app_records WHERE collection = 'schedules' AND record_id = ?"
           ).bind(userId).first<{ record_id: string }>();
           if (schedule) return json({ error: "user_schedule_not_removed" }, 500);
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/users/import") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin" && actor.role !== "manager") return json({ error: "forbidden" }, 403);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const parsed = await readJsonLimited(request, 2_000_000);
+        if (!parsed.value) return json({ error: parsed.error ?? "invalid_json" }, parsed.error === "body_too_large" ? 413 : 400);
+        const body = parsed.value;
+        const operationId = body.operationId;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!Array.isArray(body.rows) || body.rows.length < 1 || body.rows.length > 10) {
+          return json({ error: "invalid_import_rows", maxRowsPerBatch: 10 }, 400);
+        }
+        const rows = body.rows as ExcelUserImportRow[];
+        const requestDigest = await digestDataMutationRequest([rows]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+
+        const existingUsersResult = await env.DB.prepare(
+          "SELECT matricule, username FROM users"
+        ).all<ExistingImportUser>();
+        const projectRowsResult = await env.DB.prepare(
+          "SELECT record_id, payload, updated_at, owner_user_id FROM app_records WHERE collection = 'projects' AND owner_user_id IS NULL"
+        ).all<UserProjectAssignmentRow>();
+        const projectRows = projectRowsResult.results ?? [];
+        const todayYmd = new Date().toISOString().slice(0, 10);
+        const plan = buildExcelUserImportPlan(
+          rows,
+          existingUsersResult.results ?? [],
+          projectRows,
+          actor.role as "admin" | "manager",
+          todayYmd,
+        );
+        const usersToCreate = plan.users.map((user) => ({
+          ...user,
+          id: "usr_" + hex(crypto.getRandomValues(new Uint8Array(16))),
+        }));
+        const createdAccounts = plan.createdAccounts.map((account, index) => ({
+          ...account,
+          id: usersToCreate[index].id,
+        }));
+        const responseBody = {
+          createdAccounts,
+          rejectedItems: plan.rejectedItems,
+          createdCount: createdAccounts.length,
+          rejectedCount: plan.rejectedItems.length,
+        };
+        const now = new Date().toISOString();
+        const statements: D1Statement[] = [];
+        let projectState = projectRows;
+
+        for (const user of usersToCreate) {
+          const passwordHash = await hashPassword(user.provisionalPassword);
+          statements.push(env.DB.prepare(
+            "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) SELECT ?, NULL, NULL, ?, ?, NULL, NULL, ?, ?, 'actif', 0, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(user.id, user.matricule, user.matricule.toLowerCase(), user.fullName, user.role,
+            passwordHash, JSON.stringify(user.profile), now, now));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+
+          if (user.schedule) {
+            const schedule = { ...user.schedule, userId: user.id };
+            statements.push(env.DB.prepare(
+              "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'schedules', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+            ).bind(user.id, user.id, JSON.stringify(schedule), now, now, actor.id, user.id));
+            statements.push(env.DB.prepare(`
+              INSERT INTO users (
+                id, username, username_normalized, matricule, matricule_normalized,
+                email, email_normalized, full_name, role, account_status, is_primary_admin,
+                password_hash, profile_json, created_at, updated_at
+              )
+              SELECT id, username, username_normalized, matricule, matricule_normalized,
+                email, email_normalized, full_name, role, account_status, is_primary_admin,
+                password_hash, profile_json, created_at, updated_at
+              FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+            `).bind());
+          }
+
+          const assignmentPlan = buildUserProjectAssignmentStatements(
+            env.DB,
+            { id: user.id, fullName: user.fullName, matricule: user.matricule, teamId: "" },
+            user.projectIds,
+            projectState,
+            actor.id,
+            now,
+            projectState.map(() => "aud_" + hex(crypto.getRandomValues(new Uint8Array(12)))),
+          );
+          statements.push(...(assignmentPlan.statements as unknown as D1Statement[]));
+          if (assignmentPlan.updatedRows.length) {
+            const updatedById = new Map(assignmentPlan.updatedRows.map((row) => [row.record_id, row]));
+            projectState = projectState.map((row) => updatedById.get(row.record_id) ?? row);
+          }
+        }
+
+        if (usersToCreate.length > 0) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, reason, created_at) VALUES (?, ?, 'user.import_excel', 'users', NULL, ?, ?, ?)"
+          ).bind(
+            "aud_" + hex(crypto.getRandomValues(new Uint8Array(12))),
+            actor.id,
+            JSON.stringify({
+              createdCount: createdAccounts.length,
+              rejectedCount: plan.rejectedItems.length,
+              matricules: createdAccounts.map((account) => account.matricule),
+            }),
+            "Import Excel utilisateurs",
+            now,
+          ));
+        }
+        statements.push(env.DB.prepare(
+          "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+        ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now));
+        statements.push(env.DB.prepare(`
+          INSERT INTO users (
+            id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          )
+          SELECT id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+        `).bind());
+
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("USER_IMPORT_BATCH_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "user_import_conflict" }, 409);
+          throw error;
+        }
+
+        if (usersToCreate.length > 0) {
+          const placeholders = usersToCreate.map(() => "?").join(", ");
+          const createdRows = await env.DB.prepare(
+            "SELECT id FROM users WHERE id IN (" + placeholders + ")"
+          ).bind(...usersToCreate.map((user) => user.id)).all<{ id: string }>();
+          if ((createdRows.results ?? []).length !== usersToCreate.length) {
+            return json({ error: "user_import_verification_failed" }, 500);
+          }
         }
         return json(responseBody);
       }
