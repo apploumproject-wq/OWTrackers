@@ -17,7 +17,7 @@ import { buildGlobalDataMutationStatements, type DataMutationRequest, type Exist
 import { digestDataMutationRequest, isValidDataMutationOperationId, saltedMutationFingerprint } from "./data-mutation-idempotency";
 import { buildUserProjectAssignmentStatements, type UserProjectAssignmentRow } from "./user-project-assignments";
 import { buildExcelUserImportPlan, type ExcelUserImportRow, type ExistingImportUser } from "./user-import";
-import { computeLivePresenceSeconds, createEmptyShiftState, transitionShiftStatus, type ShiftStateForTransition } from "./shift-state";
+import { computeLivePresenceSeconds, createEmptyShiftState, parseShiftStatePayload, transitionShiftStatus, type ShiftStateForTransition } from "./shift-state";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -1862,23 +1862,7 @@ export default {
         let currentShift = createEmptyShiftState(actor.id);
         if (shiftRow) {
           try {
-            const parsedShift = JSON.parse(shiftRow.payload) as Record<string, unknown>;
-            const validStatuses = ["present", "in_treatment", "paused", "in_outing", "absent"];
-            const validNullableTime = (value: unknown) => value === null ||
-              (typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value);
-            const validCounter = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
-            if (parsedShift.userId !== actor.id || !validStatuses.includes(String(parsedShift.serviceStatus)) ||
-                !validNullableTime(parsedShift.shiftStartTime) || !validNullableTime(parsedShift.shiftEndTime) ||
-                !validNullableTime(parsedShift.presenceAnchorAt) ||
-                !validCounter(parsedShift.presenceSecondsBase) ||
-                !validCounter(parsedShift.productiveSecondsBase) ||
-                !validCounter(parsedShift.pauseSecondsBase) ||
-                !validCounter(parsedShift.outingSecondsBase) ||
-                (parsedShift.activeTimer !== null && (!parsedShift.activeTimer ||
-                  typeof parsedShift.activeTimer !== "object" || Array.isArray(parsedShift.activeTimer)))) {
-              return json({ error: "invalid_shift_state" }, 500);
-            }
-            currentShift = parsedShift as unknown as ShiftStateForTransition;
+            currentShift = parseShiftStatePayload(shiftRow.payload, actor.id);
           } catch {
             return json({ error: "invalid_shift_state" }, 500);
           }
