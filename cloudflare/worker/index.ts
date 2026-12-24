@@ -19,6 +19,16 @@ import { buildUserProjectAssignmentStatements, type UserProjectAssignmentRow } f
 import { buildExcelUserImportPlan, type ExcelUserImportRow, type ExistingImportUser } from "./user-import";
 import { applyActiveTimerPatch, computeLivePresenceSeconds, createEmptyShiftState, parseShiftStatePayload, transitionShiftStatus, type ShiftStateForTransition } from "./shift-state";
 import { completeActiveShiftTimer } from "./shift-activity";
+import {
+  buildCreatedLeaveRecord,
+  buildUpdatedLeaveRecord,
+  canManageLeaveTarget,
+  hasApprovedLeaveConflict,
+  normalizeLeavePeriod,
+  type LeaveAccountScope,
+  type LeaveRecordShape,
+  type LeaveTeamScope,
+} from "./leave-management";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -3256,6 +3266,424 @@ export default {
           if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
           const message = error instanceof Error ? error.message : "";
           if (/unique|constraint/i.test(message)) return json({ error: "outing_review_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/leaves") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const parsed = await readJsonLimited(request, 100_000);
+        if (!parsed.value) return json({ error: parsed.error ?? "invalid_json" }, parsed.error === "body_too_large" ? 413 : 400);
+        const body = parsed.value;
+        const operationId = body.operationId;
+        const employeeId = typeof body.employeeId === "string" ? body.employeeId.trim() : "";
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!employeeId) return json({ error: "employee_required" }, 400);
+        if (body.status !== undefined && !["en_attente", "valide", "refuse"].includes(String(body.status))) {
+          return json({ error: "invalid_leave_status" }, 400);
+        }
+        const requestDigest = await digestDataMutationRequest([{
+          employeeId,
+          startDate: body.startDate,
+          endDate: body.endDate,
+          startTime: body.startTime,
+          endTime: body.endTime,
+          motif: body.motif ?? "",
+          status: body.status ?? "en_attente",
+        }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+
+        const permissionRows = await env.DB.prepare(
+          "SELECT permission, enabled FROM supervisor_permissions"
+        ).all<{ permission: string; enabled: number }>();
+        const permissions = resolveEffectivePermissions(
+          actor.role as "admin" | "manager" | "supervisor" | "employee",
+          permissionRows.results ?? [],
+        );
+        if (!permissions.includes("manage:leaves")) return json({ error: "forbidden" }, 403);
+
+        const targetRow = await env.DB.prepare(
+          "SELECT id, role, matricule, full_name, profile_json FROM users WHERE id = ? AND account_status = 'actif'"
+        ).bind(employeeId).first<{
+          id: string; role: string; matricule: string | null; full_name: string; profile_json: string;
+        }>();
+        if (!targetRow) return json({ error: "employee_not_found" }, 404);
+        let actorProfile: Record<string, unknown>;
+        let targetProfile: Record<string, unknown>;
+        try {
+          actorProfile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          targetProfile = JSON.parse(targetRow.profile_json) as Record<string, unknown>;
+          if (!actorProfile || typeof actorProfile !== "object" || Array.isArray(actorProfile) ||
+              !targetProfile || typeof targetProfile !== "object" || Array.isArray(targetProfile)) throw new Error("INVALID_PROFILE");
+        } catch {
+          return json({ error: "invalid_user_profile" }, 500);
+        }
+        const actorScope: LeaveAccountScope = {
+          id: actor.id,
+          role: actor.role as LeaveAccountScope["role"],
+          matricule: actor.matricule,
+          fullName: actor.full_name,
+          profile: actorProfile,
+        };
+        const targetScope: LeaveAccountScope = {
+          id: targetRow.id,
+          role: targetRow.role as LeaveAccountScope["role"],
+          matricule: targetRow.matricule,
+          fullName: targetRow.full_name,
+          profile: targetProfile,
+        };
+        let allAccounts: LeaveAccountScope[] = [targetScope];
+        let teams: LeaveTeamScope[] = [];
+        if (actor.role === "supervisor") {
+          const accountRows = await env.DB.prepare(
+            "SELECT id, role, matricule, full_name, profile_json FROM users WHERE account_status = 'actif'"
+          ).all<{ id: string; role: string; matricule: string | null; full_name: string; profile_json: string }>();
+          allAccounts = (accountRows.results ?? []).map((row) => {
+            let profile: Record<string, unknown> = {};
+            try { profile = JSON.parse(row.profile_json) as Record<string, unknown>; } catch { /* empty scope */ }
+            return {
+              id: row.id, role: row.role as LeaveAccountScope["role"], matricule: row.matricule,
+              fullName: row.full_name, profile,
+            };
+          });
+          const teamRows = await env.DB.prepare(
+            "SELECT payload FROM app_records WHERE collection = 'teams' AND owner_user_id IS NULL"
+          ).all<{ payload: string }>();
+          teams = (teamRows.results ?? []).flatMap((row) => {
+            try {
+              const team = JSON.parse(row.payload) as Record<string, unknown>;
+              return typeof team.id === "string"
+                ? [{ id: team.id, supervisorId: typeof team.supervisorId === "string" ? team.supervisorId : null }]
+                : [];
+            } catch { return []; }
+          });
+        }
+        if (!canManageLeaveTarget(actorScope, targetScope, allAccounts, teams, permissions.includes("manage:leaves"))) {
+          return json({ error: "forbidden" }, 403);
+        }
+
+        let period;
+        try {
+          period = normalizeLeavePeriod({
+            startDate: body.startDate, endDate: body.endDate,
+            startTime: body.startTime, endTime: body.endTime,
+            motif: body.motif, status: body.status,
+          });
+        } catch (error) {
+          return json({ error: error instanceof Error ? error.message : "invalid_leave_period" }, 400);
+        }
+        if (period.status === "valide") {
+          const leaveRows = await env.DB.prepare(
+            "SELECT payload FROM app_records WHERE collection = 'leaves' AND owner_user_id = ?"
+          ).bind(employeeId).all<{ payload: string }>();
+          let existingLeaves: LeaveRecordShape[];
+          try {
+            existingLeaves = (leaveRows.results ?? []).map((row) => JSON.parse(row.payload) as LeaveRecordShape);
+          } catch {
+            return json({ error: "invalid_existing_leave_data" }, 500);
+          }
+          if (hasApprovedLeaveConflict(existingLeaves, employeeId, period)) {
+            return json({ error: "leave_period_conflict" }, 409);
+          }
+        }
+
+        const previousUserUpdatedAt = Date.parse(actor.updated_at);
+        const now = new Date(Math.max(Date.now(), Number.isFinite(previousUserUpdatedAt) ? previousUserUpdatedAt + 1 : Date.now())).toISOString();
+        const leave = buildCreatedLeaveRecord(
+          actorScope, targetScope, period, now,
+          "lv_" + hex(crypto.getRandomValues(new Uint8Array(16))),
+          "lvt_" + hex(crypto.getRandomValues(new Uint8Array(12))),
+        );
+        const responseBody = { leave };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'leaves', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(leave.id, employeeId, JSON.stringify(leave), now, now, actor.id, actor.id, actor.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, reason, created_at) VALUES (?, ?, 'leave.create', 'leave', ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id,
+            leave.id, JSON.stringify(leave), "Création d'une demande de congé", now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("LEAVE_CREATE_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "leave_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/leaves/update") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const leaveId = typeof body.leaveId === "string" ? body.leaveId.trim() : "";
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!leaveId) return json({ error: "leave_required" }, 400);
+        if (body.status !== undefined && !["en_attente", "valide", "refuse"].includes(String(body.status))) {
+          return json({ error: "invalid_leave_status" }, 400);
+        }
+        const requestDigest = await digestDataMutationRequest([{
+          leaveId,
+          startDate: body.startDate,
+          endDate: body.endDate,
+          startTime: body.startTime,
+          endTime: body.endTime,
+          motif: body.motif ?? "",
+          status: body.status ?? "",
+        }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const permissionRows = await env.DB.prepare(
+          "SELECT permission, enabled FROM supervisor_permissions"
+        ).all<{ permission: string; enabled: number }>();
+        const permissions = resolveEffectivePermissions(
+          actor.role as "admin" | "manager" | "supervisor" | "employee",
+          permissionRows.results ?? [],
+        );
+        if (!permissions.includes("manage:leaves")) return json({ error: "forbidden" }, 403);
+
+        const leaveRow = await env.DB.prepare(
+          "SELECT payload, updated_at, owner_user_id FROM app_records WHERE collection = 'leaves' AND record_id = ?"
+        ).bind(leaveId).first<{ payload: string; updated_at: string; owner_user_id: string | null }>();
+        if (!leaveRow || !leaveRow.owner_user_id) return json({ error: "leave_not_found" }, 404);
+        let existing: LeaveRecordShape;
+        try {
+          existing = JSON.parse(leaveRow.payload) as LeaveRecordShape;
+        } catch {
+          return json({ error: "invalid_leave_data" }, 500);
+        }
+        if (!existing || existing.id !== leaveId || existing.employeeId !== leaveRow.owner_user_id ||
+            !["en_attente", "valide", "refuse"].includes(String(existing.status))) {
+          return json({ error: "invalid_leave_data" }, 500);
+        }
+        const targetRow = await env.DB.prepare(
+          "SELECT id, role, matricule, full_name, profile_json FROM users WHERE id = ? AND account_status = 'actif'"
+        ).bind(leaveRow.owner_user_id).first<{
+          id: string; role: string; matricule: string | null; full_name: string; profile_json: string;
+        }>();
+        if (!targetRow) return json({ error: "employee_not_found" }, 404);
+        let actorProfile: Record<string, unknown>;
+        let targetProfile: Record<string, unknown>;
+        try {
+          actorProfile = JSON.parse(actor.profile_json) as Record<string, unknown>;
+          targetProfile = JSON.parse(targetRow.profile_json) as Record<string, unknown>;
+          if (!actorProfile || typeof actorProfile !== "object" || Array.isArray(actorProfile) ||
+              !targetProfile || typeof targetProfile !== "object" || Array.isArray(targetProfile)) throw new Error("INVALID_PROFILE");
+        } catch {
+          return json({ error: "invalid_user_profile" }, 500);
+        }
+        const actorScope: LeaveAccountScope = {
+          id: actor.id, role: actor.role as LeaveAccountScope["role"],
+          matricule: actor.matricule, fullName: actor.full_name, profile: actorProfile,
+        };
+        const targetScope: LeaveAccountScope = {
+          id: targetRow.id, role: targetRow.role as LeaveAccountScope["role"],
+          matricule: targetRow.matricule, fullName: targetRow.full_name, profile: targetProfile,
+        };
+        let allAccounts: LeaveAccountScope[] = [targetScope];
+        let teams: LeaveTeamScope[] = [];
+        if (actor.role === "supervisor") {
+          const accountRows = await env.DB.prepare(
+            "SELECT id, role, matricule, full_name, profile_json FROM users WHERE account_status = 'actif'"
+          ).all<{ id: string; role: string; matricule: string | null; full_name: string; profile_json: string }>();
+          allAccounts = (accountRows.results ?? []).map((row) => {
+            let profile: Record<string, unknown> = {};
+            try { profile = JSON.parse(row.profile_json) as Record<string, unknown>; } catch { /* empty scope */ }
+            return {
+              id: row.id, role: row.role as LeaveAccountScope["role"], matricule: row.matricule,
+              fullName: row.full_name, profile,
+            };
+          });
+          const teamRows = await env.DB.prepare(
+            "SELECT payload FROM app_records WHERE collection = 'teams' AND owner_user_id IS NULL"
+          ).all<{ payload: string }>();
+          teams = (teamRows.results ?? []).flatMap((row) => {
+            try {
+              const team = JSON.parse(row.payload) as Record<string, unknown>;
+              return typeof team.id === "string"
+                ? [{ id: team.id, supervisorId: typeof team.supervisorId === "string" ? team.supervisorId : null }]
+                : [];
+            } catch { return []; }
+          });
+        }
+        if (!canManageLeaveTarget(actorScope, targetScope, allAccounts, teams, permissions.includes("manage:leaves"))) {
+          return json({ error: "forbidden" }, 403);
+        }
+
+        let period;
+        try {
+          period = normalizeLeavePeriod({
+            startDate: body.startDate ?? existing.startDate,
+            endDate: body.endDate ?? existing.endDate,
+            startTime: body.startTime ?? existing.startTime,
+            endTime: body.endTime ?? existing.endTime,
+            motif: body.motif === undefined ? existing.motif : body.motif,
+            status: body.status ?? existing.status,
+          }, existing.status);
+        } catch (error) {
+          return json({ error: error instanceof Error ? error.message : "invalid_leave_period" }, 400);
+        }
+        if (period.status === "valide") {
+          const leaveRows = await env.DB.prepare(
+            "SELECT payload FROM app_records WHERE collection = 'leaves' AND owner_user_id = ?"
+          ).bind(leaveRow.owner_user_id).all<{ payload: string }>();
+          let existingLeaves: LeaveRecordShape[];
+          try {
+            existingLeaves = (leaveRows.results ?? []).map((row) => JSON.parse(row.payload) as LeaveRecordShape);
+          } catch {
+            return json({ error: "invalid_existing_leave_data" }, 500);
+          }
+          if (hasApprovedLeaveConflict(existingLeaves, leaveRow.owner_user_id, period, leaveId)) {
+            return json({ error: "leave_period_conflict" }, 409);
+          }
+        }
+
+        const previousActorUpdatedAt = Date.parse(actor.updated_at);
+        const previousLeaveUpdatedAt = Date.parse(leaveRow.updated_at);
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousActorUpdatedAt) ? previousActorUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousLeaveUpdatedAt) ? previousLeaveUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const updatedLeave = buildUpdatedLeaveRecord(
+          existing, actorScope, period, now, "lvt_" + hex(crypto.getRandomValues(new Uint8Array(12))),
+        );
+        const responseBody = { leave: updatedLeave };
+        const statements: D1Statement[] = [
+          env.DB.prepare(
+            "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'leaves' AND record_id = ? AND owner_user_id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(JSON.stringify(updatedLeave), now, actor.id, leaveId, leaveRow.owner_user_id, leaveRow.updated_at),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'leave.update', 'leave', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, leaveId,
+            JSON.stringify(existing), JSON.stringify(updatedLeave), "Mise à jour d'une demande de congé", now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("LEAVE_UPDATE_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "leave_update_conflict" }, 409);
           throw error;
         }
         return json(responseBody);
