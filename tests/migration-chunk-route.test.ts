@@ -48,7 +48,7 @@ class FakeStatement {
       return { status: this.state.status, source_digest: sourceDigest, summary_json: JSON.stringify({ recordCount: this.state.manifest.totalRecordCount }), manifest_json: JSON.stringify(this.state.manifest) } as T;
     }
     if (this.query.includes("SELECT b.status, s.manifest_json")) {
-      return { status: this.state.status, manifest_json: JSON.stringify(this.state.manifest) } as T;
+      return { status: this.state.status, started_by: "cloud-admin", manifest_json: JSON.stringify(this.state.manifest) } as T;
     }
     if (this.query.includes("SELECT received_digest, record_count FROM migration_import_chunks")) {
       return this.state.receipt as T | null;
