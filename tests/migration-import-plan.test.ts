@@ -15,7 +15,7 @@ function backup() {
     owtrackers_teams_v2: [{ id: "team-1", name: "Team 1", supervisorId: "local-admin", defaultCompanyId: "company-1" }],
     owtrackers_companies_v1: [{ id: "company-1", name: "Company", archived: false, createdAt: "2026-01-01" }],
     owtrackers_tasks_v1: [{ id: "task-1", name: "Task", archived: false, createdAt: "2026-01-01" }],
-    owtrackers_schedules_v2: [{ id: "schedule-1", userId: "local-agent", teamId: "team-1" }],
+    owtrackers_schedules_v2: [{ userId: "local-agent", employeeName: "Agent One", matricule: "AG-001", teamId: "team-1", teamName: "Team 1", plannedStart: "08:30", plannedEnd: "17:30", restDays: [], isCustom: false }],
     "owtrackers_activities_v3_local-agent": [{ id: "activity-1", userId: "local-agent", type: "traitement" }],
     "owtrackers_shift_v2_local-agent": { userId: "local-agent", serviceStatus: "present", activeTimer: null },
     owtrackers_admin_config_v1: { id: "untrusted-source-id", lunchBreakMinutes: 60, morningBreakMinutes: 15, afternoonBreakMinutes: 15, lateToleranceMinutes: 5 },
@@ -36,8 +36,9 @@ test("builds deterministic chunks, preserves business IDs and maps user owners",
   assert.ok(userChunk);
   assert.deepEqual(userChunk.records.map((record) => record.recordId), ["cloud-agent"]);
   const schedule = plan.chunks.find((chunk) => chunk.collection === "schedules")?.records[0];
-  assert.equal(schedule?.recordId, "schedule-1");
+  assert.equal(schedule?.recordId, "cloud-agent");
   assert.equal(schedule?.ownerUserId, "cloud-agent");
+  assert.equal("id" in (schedule?.payload ?? {}), false);
   const activity = plan.chunks.find((chunk) => chunk.collection === "activities")?.records[0];
   assert.equal(activity?.recordId, "activity-1");
   assert.equal(activity?.ownerUserId, "cloud-agent");
