@@ -144,13 +144,14 @@ test("mutation client posts same-origin operations and validates returned versio
       recordId: "company-2",
       payload: { id: "company-2", name: "Company Two" },
     }];
-    const result = await cloudflareDataService.mutate(operations);
+    const operationId = "operation-client-test-0001";
+    const result = await cloudflareDataService.mutate(operationId, operations);
     assert.equal(requestUrl, "/api/data/mutations");
     assert.equal(requestInit?.method, "POST");
     assert.equal(requestInit?.credentials, "same-origin");
     assert.equal(requestInit?.cache, "no-store");
     assert.equal(new Headers(requestInit?.headers).get("content-type"), "application/json");
-    assert.deepEqual(JSON.parse(String(requestInit?.body)), { operations });
+    assert.deepEqual(JSON.parse(String(requestInit?.body)), { operationId, operations });
     assert.equal(result[0].updatedAt, "2026-12-24T12:00:00.000Z");
   } finally {
     globalThis.fetch = originalFetch;
@@ -164,7 +165,7 @@ test("mutation client maps version conflicts to a reload instruction", async () 
   })) as typeof fetch;
   try {
     await assert.rejects(
-      cloudflareDataService.mutate([{
+      cloudflareDataService.mutate("operation-conflict-test-0001", [{
         operation: "update",
         collection: "companies",
         recordId: "company-1",
@@ -187,7 +188,7 @@ test("mutation client rejects malformed results and empty batches", async () => 
   })) as typeof fetch;
   try {
     await assert.rejects(
-      cloudflareDataService.mutate([{
+      cloudflareDataService.mutate("operation-invalid-response-0001", [{
         operation: "create",
         collection: "companies",
         recordId: "company-1",
@@ -196,7 +197,7 @@ test("mutation client rejects malformed results and empty batches", async () => 
       (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_mutation_response",
     );
     await assert.rejects(
-      cloudflareDataService.mutate([]),
+      cloudflareDataService.mutate("operation-empty-batch-0001", []),
       (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_mutation_batch",
     );
   } finally {
