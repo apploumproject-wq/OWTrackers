@@ -1098,7 +1098,7 @@ export default {
           const teamId = scheduledRole && typeof profileInput.teamId === "string" ? profileInput.teamId.trim().slice(0, 120) : "";
           const supervisorId = role === "employee" && typeof profileInput.supervisorId === "string"
             ? profileInput.supervisorId.trim().slice(0, 120) : "";
-          const plannedStart = typeof profileInput.plannedStart === "string" ? profileInput.plannedStart.slice(0, 5) : "08:30";
+          const plannedStart = typeof profileInput.plannedStart === "string" ? profileInput.plannedStart.slice(0, 5) : "08:00";
           const plannedEnd = typeof profileInput.plannedEnd === "string" ? profileInput.plannedEnd.slice(0, 5) : "17:00";
           const validClock = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
           if (!validClock(plannedStart) || !validClock(plannedEnd)) return json({ error: "invalid_schedule_time" }, 400);
@@ -1132,7 +1132,7 @@ export default {
           const profile = {
             jobTitle: typeof profileInput.jobTitle === "string" ? profileInput.jobTitle.slice(0, 120) : "",
             hireDate: typeof profileInput.hireDate === "string" ? profileInput.hireDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
-            site: typeof profileInput.site === "string" ? profileInput.site.slice(0, 120) : "",
+            site: typeof profileInput.site === "string" && profileInput.site.trim() ? profileInput.site.slice(0, 120) : "Siège",
             teamId,
             supervisorId,
             plannedStart,
@@ -1170,7 +1170,7 @@ export default {
           if (scheduledRole && matricule) {
             const schedule = {
               userId, employeeName: fullName, matricule, teamId, teamName,
-              plannedStart, plannedEnd, restDays, isCustom: false,
+              plannedStart, plannedEnd, restDays, isCustom: true,
             };
             statements.push(env.DB.prepare(
               "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'schedules', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) AND (? = '' OR EXISTS (SELECT 1 FROM app_records WHERE collection = 'teams' AND record_id = ? AND owner_user_id IS NULL))"
