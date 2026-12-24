@@ -224,7 +224,9 @@ export const cloudflareMigrationService = {
     batchId: string,
     backup: LocalMigrationBackupV1,
     sourceDigest: string,
+    confirmRollback: boolean,
   ): Promise<{ status: "rolled_back"; alreadyRolledBack: boolean }> {
+    if (!confirmRollback) throw new Error("La confirmation explicite du retour arrière est obligatoire.");
     return postMigrationJson("/api/migration/rollback", { batchId, backup, sourceDigest });
   },
 
