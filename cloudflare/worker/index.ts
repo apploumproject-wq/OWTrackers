@@ -4,6 +4,8 @@ import { resolveDataScope, type ScopeRole, type ScopeTeam } from "./data-scope";
 import { buildAccountReconciliationPlan, type DestinationMigrationAccount, type SourceMigrationAccount } from "./migration-reconcile";
 import { remapMigrationUserIds } from "./migration-remap";
 import { buildMigrationImportPlan } from "./migration-import-plan";
+import { buildMigrationImportManifest } from "./migration-import-manifest";
+import { acquireMigrationBatch } from "./migration-import-acquire";
 import { validateMigrationRelations } from "./migration-relations";
 import { hasBlockingMigration } from "./migration-write-guard";
 interface D1Statement {
@@ -154,6 +156,37 @@ function userResponse(user: UserRow): Record<string, unknown> {
     isPrimaryAdmin: user.is_primary_admin === 1,
   };
 }
+
+async function readJsonLimited(
+  request: Request,
+  maxBytes: number,
+): Promise<{ value: Record<string, unknown> | null; error?: string }> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) return { value: null, error: "body_too_large" };
+  const reader = request.body?.getReader();
+  if (!reader) return { value: null, error: "empty_request_body" };
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const part = await reader.read();
+    if (part.done) break;
+    totalBytes += part.value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel();
+      return { value: null, error: "body_too_large" };
+    }
+    chunks.push(part.value);
+  }
+  const joined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) { joined.set(chunk, offset); offset += chunk.byteLength; }
+  let parsed: unknown;
+  try { parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(joined)) as unknown; }
+  catch { return { value: null, error: "invalid_json" }; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { value: null, error: "invalid_json" };
+  return { value: parsed as Record<string, unknown> };
+}
+
 async function currentUser(request: Request, env: Env): Promise<UserRow | null> {
   const token = cookieValue(request, COOKIE_NAME);
   if (!token || !/^[A-Za-z0-9_-]{40,60}$/.test(token)) return null;
@@ -528,6 +561,156 @@ export default {
           importPlan: importPlanReport,
           warnings: ["SERVER_PREVIEW_ONLY", "PRIMARY_ADMIN_CONFIRMATION_REQUIRED", "NO_DATA_WRITTEN"],
         });
+      }
+
+
+      if (request.method === "POST" && path === "/api/migration/prepare") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (!(request.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) {
+          return json({ error: "content_type_must_be_json" }, 415);
+        }
+        const parsed = await readJsonLimited(request, 50 * 1024 * 1024);
+        if (parsed.error || !parsed.value) {
+          return json({ error: parsed.error ?? "invalid_json" }, parsed.error === "body_too_large" ? 413 : 400);
+        }
+        const body = parsed.value;
+        const backup = body.backup;
+        const report = validateMigrationEnvelope(backup);
+        if (!report || report.errors.length) return json({ error: "invalid_backup_envelope_or_keys" }, 400);
+        if (!backup || typeof backup !== "object" || Array.isArray(backup)) return json({ error: "invalid_backup" }, 400);
+        const backupObject = backup as Record<string, unknown>;
+        const entries = backupObject.entries as Record<string, unknown>;
+        const sourceAccounts = Array.isArray(entries.owtrackers_accounts_v2)
+          ? entries.owtrackers_accounts_v2.filter((item): item is SourceMigrationAccount =>
+              Boolean(item) && typeof item === "object" && !Array.isArray(item))
+          : [];
+        const destinationRows = await env.DB.prepare(
+          "SELECT id, username, matricule, email, role, is_primary_admin FROM users ORDER BY id"
+        ).all<Record<string, unknown>>();
+        const destinationSnapshot = (destinationRows.results ?? []).map((row) => ({
+          id: String(row.id),
+          username: typeof row.username === "string" ? row.username : null,
+          matricule: typeof row.matricule === "string" ? row.matricule : null,
+          email: typeof row.email === "string" ? row.email : null,
+          role: String(row.role),
+          isPrimaryAdmin: row.is_primary_admin === 1,
+        }));
+        const reconciliation = buildAccountReconciliationPlan(sourceAccounts, destinationSnapshot);
+        if (reconciliation.errors.length || !reconciliation.primaryAdminTargetId) {
+          return json({ error: "account_reconciliation_failed", details: reconciliation.errors }, 409);
+        }
+        const primaryAdminSourceId = typeof body.primaryAdminSourceId === "string" ? body.primaryAdminSourceId : "";
+        const primaryAdminTargetId = typeof body.primaryAdminTargetId === "string" ? body.primaryAdminTargetId : "";
+        if (primaryAdminTargetId !== reconciliation.primaryAdminTargetId) {
+          return json({ error: "primary_admin_confirmation_mismatch" }, 409);
+        }
+        const sourcePrimary = sourceAccounts.filter((account) => account.isPrimaryAdmin === true);
+        if (sourcePrimary.length !== 1 || sourcePrimary[0].id !== primaryAdminSourceId) {
+          return json({ error: "primary_admin_source_confirmation_mismatch" }, 409);
+        }
+        if (!body.userMapping || typeof body.userMapping !== "object" || Array.isArray(body.userMapping)) {
+          return json({ error: "user_mapping_required" }, 400);
+        }
+        const suppliedMapping = body.userMapping as Record<string, unknown>;
+        const expectedSourceIds = new Set(sourceAccounts.map((account) => account.id));
+        if (Object.keys(suppliedMapping).length !== expectedSourceIds.size ||
+            Object.keys(suppliedMapping).some((id) => !expectedSourceIds.has(id))) {
+          return json({ error: "user_mapping_incomplete_or_unknown" }, 400);
+        }
+        const userMapping: Record<string, string> = {};
+        const targetIds = new Set<string>();
+        for (const item of reconciliation.items) {
+          const target = suppliedMapping[item.sourceUserId];
+          if (typeof target !== "string" || !target.trim() || targetIds.has(target)) {
+            return json({ error: "user_mapping_invalid" }, 400);
+          }
+          let expectedTarget: string | undefined;
+          if (item.status === "primary_admin_confirmation_required") expectedTarget = primaryAdminTargetId;
+          else if (item.status === "match_existing") expectedTarget = item.targetUserId;
+          else if (item.status === "create_new") expectedTarget = item.sourceUserId;
+          else return json({ error: "account_reconciliation_conflict" }, 409);
+          if (target !== expectedTarget) {
+            return json({ error: "user_mapping_does_not_match_reconciliation", sourceUserId: item.sourceUserId }, 409);
+          }
+          userMapping[item.sourceUserId] = target;
+          targetIds.add(target);
+        }
+
+        const rawBackup = JSON.stringify(backup);
+        const sourceDigest = await sha256(rawBackup);
+        if (typeof body.sourceDigest !== "string" || body.sourceDigest !== sourceDigest) {
+          return json({ error: "source_digest_mismatch" }, 409);
+        }
+        const remapping = remapMigrationUserIds(entries, userMapping);
+        if (!remapping.valid) return json({ error: "user_remapping_invalid", issues: remapping.issues }, 409);
+        const relationshipReport = validateMigrationRelations(remapping.entries);
+        if (!relationshipReport.valid) return json({ error: "migration_relationships_invalid", issues: relationshipReport.issues }, 409);
+        const newUserTargetIds = new Set(
+          reconciliation.items.filter((item) => item.status === "create_new").map((item) => item.sourceUserId),
+        );
+        const plan = buildMigrationImportPlan(entries, userMapping, newUserTargetIds);
+        if (!plan.valid) return json({ error: "migration_import_plan_invalid", issues: plan.issues }, 409);
+        const manifest = await buildMigrationImportManifest(plan, sourceDigest);
+        const batchId = "mig_" + hex(crypto.getRandomValues(new Uint8Array(16)));
+        const now = new Date().toISOString();
+        const acquired = await acquireMigrationBatch(env.DB, {
+          batchId,
+          sourceLabel: typeof backupObject.sourceOrigin === "string"
+            ? backupObject.sourceOrigin.slice(0, 160) : "local-backup",
+          sourceDigest,
+          startedBy: actor.id,
+          summary: {
+            keyCount: report.keyCount,
+            recordCount: report.recordCount,
+            accountCount: report.accountCount,
+            totalImportRecordCount: plan.totalRecordCount,
+          },
+          manifest,
+          userMapping,
+          primaryAdminSourceId,
+          primaryAdminTargetId,
+          createdAt: now,
+        });
+        if (acquired.status === "existing") {
+          return json({
+            batchId: acquired.batchId,
+            status: acquired.batchStatus,
+            resumed: true,
+            manifest: acquired.batchStatus === "completed" ? undefined : undefined,
+          });
+        }
+
+        // Re-read destination identities after the active migration lock exists.
+        // If they changed between preview and acquisition, keep the batch failed
+        // and blocked rather than importing against a stale account mapping.
+        const afterRows = await env.DB.prepare(
+          "SELECT id, username, matricule, email, role, is_primary_admin FROM users ORDER BY id"
+        ).all<Record<string, unknown>>();
+        const afterSnapshot = (afterRows.results ?? []).map((row) => ({
+          id: String(row.id),
+          username: typeof row.username === "string" ? row.username : null,
+          matricule: typeof row.matricule === "string" ? row.matricule : null,
+          email: typeof row.email === "string" ? row.email : null,
+          role: String(row.role),
+          isPrimaryAdmin: row.is_primary_admin === 1,
+        }));
+        if (JSON.stringify(afterSnapshot) !== JSON.stringify(destinationSnapshot)) {
+          await env.DB.prepare(
+            "UPDATE migration_batches SET status = 'failed' WHERE id = ? AND status = 'running'"
+          ).bind(batchId).run();
+          return json({ error: "destination_changed_after_lock", batchId, status: "failed" }, 409);
+        }
+        return json({
+          batchId,
+          status: "running",
+          resumed: false,
+          sourceDigest,
+          totalRecordCount: manifest.totalRecordCount,
+          chunkCount: manifest.chunks.length,
+          countsByCollection: plan.countsByCollection,
+        }, 201);
       }
 
       // User administration is server-side and restricted to administrators.
