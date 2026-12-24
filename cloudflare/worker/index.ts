@@ -1302,7 +1302,8 @@ export default {
       }
 
       return json({ error: "not_found" }, 404);
-    } catch {
+    } catch (error) {
+      console.error("OWTrackers Worker request failed", error);
       return json({ error: "internal_error" }, 500);
     }
   },
