@@ -67,6 +67,22 @@ test("supervisor bootstrap stays inside supervised team and project scope", () =
   );
 });
 
+test("employees retain access to their own leave and correction requests only", () => {
+  const employee = actor("employee", "emp-a");
+  assert.deepEqual(
+    filterBootstrapCollection("leaves", [
+      { id: "l1", employeeId: "emp-a" }, { id: "l2", employeeId: "emp-b" },
+    ], employee),
+    [{ id: "l1", employeeId: "emp-a" }],
+  );
+  assert.deepEqual(
+    filterBootstrapCollection("correction_requests", [
+      { id: "c1", employeeId: "emp-a" }, { id: "c2", employeeId: "emp-b" },
+    ], employee),
+    [{ id: "c1", employeeId: "emp-a" }],
+  );
+});
+
 test("employees receive only assigned active projects", () => {
   const employee = actor("employee", "emp-a");
   assert.deepEqual(
