@@ -12,7 +12,7 @@ const APP_COLLECTIONS = new Set([
   "schedules", "outing_requests", "companies", "tasks", "teams", "reference_times",
   "objectives", "quality_criteria", "quality_records", "correction_requests",
   "legacy_audit_logs", "projects", "form_templates", "leaves", "planning_manual_rows",
-  "activities", "shift_states", "admin_config", "company_task_map", "planning_day_counts",
+  "activities", "shift_states",
 ]);
 
 function requiredString(value: unknown, code: string): string {
