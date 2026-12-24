@@ -188,19 +188,36 @@ async function main() {
   assert.equal(restoredBootstrap.data.data.companies.length, 0);
   assert.equal(restoredBootstrap.data.users.length, 1);
 
-  const createdCompany = await api("/api/data/mutations", "POST", {
+  const createCompanyBody = {
+    operationId: "operation-create-company-0001",
     operations: [{
       operation: "create",
       collection: "companies",
       recordId: "company-2",
       payload: { id: "company-2", name: "Temporary Company", archived: false, createdAt: "2026-12-24T12:00:00.000Z" },
     }],
-  }, cookie);
+  };
+  const createdCompany = await api("/api/data/mutations", "POST", createCompanyBody, cookie);
   assert.equal(createdCompany.response.status, 200, JSON.stringify(createdCompany.data));
+  const replayedCompany = await api("/api/data/mutations", "POST", createCompanyBody, cookie);
+  assert.equal(replayedCompany.response.status, 200, JSON.stringify(replayedCompany.data));
+  assert.equal(replayedCompany.data.replayed, true);
+  const conflictingReplay = await api("/api/data/mutations", "POST", {
+    ...createCompanyBody,
+    operations: [{
+      operation: "create",
+      collection: "companies",
+      recordId: "company-2",
+      payload: { id: "company-2", name: "Different Company", archived: false, createdAt: "2026-12-24T12:00:00.000Z" },
+    }],
+  }, cookie);
+  assert.equal(conflictingReplay.response.status, 409);
+  assert.equal(conflictingReplay.data.error, "operation_id_conflict");
   const createVersion = createdCompany.data.results[0].updatedAt as string;
   assert.ok(createVersion);
 
   const updatedCompany = await api("/api/data/mutations", "POST", {
+    operationId: "operation-update-company-0001",
     operations: [{
       operation: "update",
       collection: "companies",
@@ -215,6 +232,7 @@ async function main() {
   assert.notEqual(updateVersion, createVersion);
 
   const staleUpdate = await api("/api/data/mutations", "POST", {
+    operationId: "operation-stale-company-0001",
     operations: [{
       operation: "update",
       collection: "companies",
@@ -227,6 +245,7 @@ async function main() {
   assert.equal(staleUpdate.data.error, "data_record_version_conflict");
 
   const deletedCompany = await api("/api/data/mutations", "POST", {
+    operationId: "operation-delete-company-0001",
     operations: [{
       operation: "delete",
       collection: "companies",
