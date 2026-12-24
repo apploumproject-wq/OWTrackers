@@ -99,6 +99,15 @@ test("planning data is hidden unless planning access is enabled", () => {
   const employee = actor("employee", "emp-a", [], false);
   assert.deepEqual(filterBootstrapCollection("schedules", [{ userId: "emp-a" }], employee), []);
   assert.deepEqual(filterBootstrapCollection("planning_manual_rows", [{ matricule: "EMP-A" }], employee), []);
+  assert.deepEqual(filterBootstrapCollection("planning_day_counts", [{ "2026-12-24": 12 }], employee), []);
+});
+
+test("planning day counts are visible only with explicit planning access", () => {
+  const employee = actor("employee", "emp-a", [], true);
+  assert.deepEqual(
+    filterBootstrapCollection("planning_day_counts", [{ "2026-12-24": 12 }], employee),
+    [{ "2026-12-24": 12 }],
+  );
 });
 
 test("shared reference data is readable but administrative and unknown collections fail closed", () => {
