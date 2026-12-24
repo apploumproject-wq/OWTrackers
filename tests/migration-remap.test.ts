@@ -81,3 +81,18 @@ test("many-to-one user mappings are rejected to prevent identity merging", () =>
   assert.equal(result.valid, false);
   assert.ok(result.issues.some((issue) => issue.code === "DUPLICATE_TARGET_USER_MAPPING"));
 });
+
+
+test("unassigned team supervisors remain blank while unknown non-empty IDs are rejected", () => {
+  const valid = remapMigrationUserIds({
+    owtrackers_teams_v2: [{ id: "team-empty", supervisorId: "" }],
+  }, ids);
+  assert.equal(valid.valid, true);
+  assert.equal((valid.entries.owtrackers_teams_v2 as any[])[0].supervisorId, "");
+
+  const invalid = remapMigrationUserIds({
+    owtrackers_teams_v2: [{ id: "team-unknown", supervisorId: "unknown-user" }],
+  }, ids);
+  assert.equal(invalid.valid, false);
+  assert.ok(invalid.issues.some((issue) => issue.code === "UNMAPPED_USER_REFERENCE"));
+});
