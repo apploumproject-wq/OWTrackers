@@ -24,6 +24,7 @@ export interface ResolvedDataScope {
   unrestricted: boolean;
   userIds: ReadonlySet<string>;
   teamIds: ReadonlySet<string>;
+  allowTeamRecords: boolean;
 }
 
 /**
@@ -41,6 +42,7 @@ export function resolveDataScope(
       unrestricted: true,
       userIds: new Set(accounts.map((account) => account.id)),
       teamIds: new Set(teams.map((team) => team.id)),
+      allowTeamRecords: true,
     };
   }
 
@@ -49,6 +51,7 @@ export function resolveDataScope(
       unrestricted: false,
       userIds: new Set([actor.id]),
       teamIds: new Set(actor.teamId ? [actor.teamId] : []),
+      allowTeamRecords: false,
     };
   }
 
@@ -68,7 +71,7 @@ export function resolveDataScope(
     }
   }
 
-  return { unrestricted: false, userIds, teamIds };
+  return { unrestricted: false, userIds, teamIds, allowTeamRecords: true };
 }
 
 export function canAccessScopedRecord(
@@ -78,9 +81,12 @@ export function canAccessScopedRecord(
   if (scope.unrestricted) return true;
 
   const ownerId = record.userId ?? record.employeeId ?? null;
-  if (ownerId && !scope.userIds.has(ownerId)) return false;
-  if (record.teamId && !scope.teamIds.has(record.teamId)) return false;
+  if (ownerId) {
+    if (!scope.userIds.has(ownerId)) return false;
+    if (record.teamId && !scope.teamIds.has(record.teamId)) return false;
+    return true;
+  }
 
-  // Records without an owner or team are not exposed to restricted roles.
-  return Boolean(ownerId || record.teamId);
+  // Team aggregates are available to supervisors, never to individual employees.
+  return scope.allowTeamRecords && Boolean(record.teamId) && scope.teamIds.has(record.teamId);
 }
