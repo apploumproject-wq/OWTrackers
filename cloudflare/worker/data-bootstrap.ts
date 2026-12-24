@@ -71,21 +71,19 @@ export function resolveAccessibleProjectIds(
       .filter((value): value is string => value !== null));
   }
 
-  const supervisedTeamIds = new Set([
-    ...(actor.teamId ? [actor.teamId] : []),
-    ...teams.filter((team) => team.supervisorId === actor.id).map((team) => team.id),
-  ]);
+  const supervisedTeamIds = new Set(
+    teams.filter((team) => team.supervisorId === actor.id).map((team) => team.id),
+  );
   const supervisedEmployees = accounts.filter((employee) =>
     employee.accountStatus === "actif" &&
     employee.role === "employee" &&
-    (Boolean(employee.teamId && supervisedTeamIds.has(employee.teamId)) || employee.supervisorId === actor.id)
+    Boolean(employee.teamId && supervisedTeamIds.has(employee.teamId) && employee.supervisorId === actor.id)
   );
   return new Set(validProjects.filter((project) => {
     if (activeSupervisorProjectsOnly && project.active !== true) return false;
     const assignedTeam = Array.isArray(project.assignedTeamIds) &&
       project.assignedTeamIds.some((teamId) => supervisedTeamIds.has(String(teamId)));
-    return assignedTeam || isAssigned(account, project) ||
-      supervisedEmployees.some((employee) => isAssigned(employee, project));
+    return assignedTeam || supervisedEmployees.some((employee) => isAssigned(employee, project));
   }).map((project) => id(project.id)).filter((value): value is string => value !== null));
 }
 
