@@ -106,3 +106,13 @@ test("blocks quality results that refer to missing quality criteria and planning
   assert.ok(report.issues.some((issue) => issue.path.includes("criteriaResults") && issue.code === "UNKNOWN_RELATION"));
   assert.ok(report.issues.some((issue) => issue.path.includes("planning_access") && issue.code === "UNKNOWN_RELATION"));
 });
+
+
+
+test("rejects projects with missing required relation lists", () => {
+  const entries = validEntries();
+  delete (entries.owtrackers_projects_v1[0] as any).addedEmployeeIds;
+  const report = validateMigrationRelations(entries);
+  assert.equal(report.valid, false);
+  assert.ok(report.issues.some((issue) => issue.code === "MISSING_RELATION_LIST" && issue.path.endsWith(".addedEmployeeIds")));
+});
