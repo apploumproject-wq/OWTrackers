@@ -4,6 +4,7 @@ import {
   canonicalMutationJson,
   digestDataMutationRequest,
   isValidDataMutationOperationId,
+  keyedMutationFingerprint,
 } from "../cloudflare/worker/data-mutation-idempotency";
 
 test("operation IDs are bounded and use a safe stable character set", () => {
@@ -31,4 +32,14 @@ test("request digest is stable for equivalent JSON and changes with content", as
   assert.equal(first, reordered);
   assert.notEqual(first, changed);
   assert.match(first, /^[a-f0-9]{64}$/);
+});
+
+
+test("sensitive request fingerprints are stable and keyed by the Worker secret", async () => {
+  const first = await keyedMutationFingerprint("a".repeat(40), "password-value");
+  const retry = await keyedMutationFingerprint("a".repeat(40), "password-value");
+  const otherSecret = await keyedMutationFingerprint("b".repeat(40), "password-value");
+  assert.equal(first, retry);
+  assert.notEqual(first, otherSecret);
+  await assert.rejects(keyedMutationFingerprint("short", "password-value"), /INVALID_MUTATION_FINGERPRINT_SECRET/);
 });
