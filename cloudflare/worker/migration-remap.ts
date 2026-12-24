@@ -133,9 +133,9 @@ export function remapMigrationUserIds(
   };
 
   remapCollection("owtrackers_schedules_v2", ["userId"]);
-  remapCollection("owtrackers_outing_requests_v2", ["userId"], ["reviewedBy"]);
+  remapCollection("owtrackers_outing_requests_v2", ["userId"]);
   remapCollection("owtrackers_qc_records_v2", ["employeeId"]);
-  remapCollection("owtrackers_correction_requests_v2", ["employeeId"], ["reviewedBy"]);
+  remapCollection("owtrackers_correction_requests_v2", ["employeeId"]);
 
   const leavesKey = "owtrackers_leaves_v1";
   const leaves = out[leavesKey];
