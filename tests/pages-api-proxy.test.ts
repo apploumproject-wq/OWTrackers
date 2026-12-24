@@ -3,7 +3,7 @@ import test from "node:test";
 import { onRequest } from "../functions/api/[[path]]";
 
 test("Pages API proxy forwards the original same-origin request to the bound Worker", async () => {
-  let forwarded: Request | null = null;
+  const forwarded: Request[] = [];
   const request = new Request("https://owtrackers.example/api/auth/login", {
     method: "POST",
     headers: {
@@ -18,7 +18,7 @@ test("Pages API proxy forwards the original same-origin request to the bound Wor
     env: {
       API_WORKER: {
         async fetch(input: Request) {
-          forwarded = input;
+          forwarded.push(input);
           return new Response(JSON.stringify({ user: { id: "admin" } }), {
             status: 200,
             headers: { "set-cookie": "__Host-owtrackers_session=new; HttpOnly; Secure; SameSite=Lax; Path=/" },
@@ -28,8 +28,8 @@ test("Pages API proxy forwards the original same-origin request to the bound Wor
     },
   });
   assert.equal(response.status, 200);
-  assert.equal(forwarded?.url, request.url);
-  assert.equal(forwarded?.headers.get("origin"), "https://owtrackers.example");
+  assert.equal(forwarded[0]?.url, request.url);
+  assert.equal(forwarded[0]?.headers.get("origin"), "https://owtrackers.example");
   assert.equal(forwarded?.headers.get("cookie"), "__Host-owtrackers_session=opaque");
   assert.match(response.headers.get("set-cookie") ?? "", /HttpOnly/);
 });
