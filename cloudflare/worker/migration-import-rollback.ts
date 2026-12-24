@@ -196,11 +196,31 @@ export async function rollbackMigrationBatch(
                WHERE p.enabled = json_extract(e.value, '$.enabled')
                  AND p.updated_at = json_extract(e.value, '$.imported_at')
                  AND p.updated_by = ?) <> ?
+           OR EXISTS (
+             SELECT 1 FROM app_records a
+             WHERE (a.owner_user_id IN (SELECT json_extract(value, '$.id') FROM json_each(?))
+                 OR a.updated_by IN (SELECT json_extract(value, '$.id') FROM json_each(?)))
+               AND NOT EXISTS (
+                 SELECT 1 FROM json_each(?) e
+                 WHERE a.collection = json_extract(e.value, '$.collection')
+                   AND a.record_id = json_extract(e.value, '$.record_id')
+                   AND a.owner_user_id IS json_extract(e.value, '$.owner_user_id')
+                   AND a.payload = json_extract(e.value, '$.payload_json')
+                   AND a.created_at = json_extract(e.value, '$.imported_at')
+                   AND a.updated_at = json_extract(e.value, '$.imported_at')
+                   AND a.updated_by = ?
+               )
+           )
+           OR EXISTS (SELECT 1 FROM audit_logs a WHERE a.actor_user_id IN (SELECT json_extract(value, '$.id') FROM json_each(?)))
+           OR EXISTS (SELECT 1 FROM planning_access p WHERE p.updated_by IN (SELECT json_extract(value, '$.id') FROM json_each(?)))
+           OR EXISTS (SELECT 1 FROM supervisor_permissions p WHERE p.updated_by IN (SELECT json_extract(value, '$.id') FROM json_each(?)))
          )`,
     ).bind(
       batchId, receiptsJson, receiptsJson, appJson, actorId, appCount,
       usersJson, usersCount, permissionsJson, actorId, permissionsCount,
       planningJson, actorId, planningCount,
+      usersJson, usersJson, appJson, actorId,
+      usersJson, usersJson, usersJson,
     ),
     db.prepare(
       `DELETE FROM app_records
