@@ -55,9 +55,17 @@ function isObject(value: unknown): value is Obj {
 function validStoredPasswordHash(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const parts = value.split("$");
-  return (parts.length === 2 && /^[a-f0-9]{32}$/i.test(parts[0]) && /^[a-f0-9]{64}$/i.test(parts[1])) ||
-    (parts.length === 4 && parts[0] === "pbkdf2" && /^\d+$/.test(parts[1]) &&
-      Number(parts[1]) >= 100000 && Number(parts[1]) <= 1000000);
+  const legacy = parts.length === 2 &&
+    /^[a-f0-9]{32}$/i.test(parts[0]) &&
+    /^[a-f0-9]{64}$/i.test(parts[1]);
+  const pbkdf2 = parts.length === 4 &&
+    parts[0] === "pbkdf2" &&
+    /^\d+$/.test(parts[1]) &&
+    Number(parts[1]) >= 100000 &&
+    Number(parts[1]) <= 1000000 &&
+    /^[A-Za-z0-9+/]{22}==$/.test(parts[2]) &&
+    /^[A-Za-z0-9+/]{43}=$/.test(parts[3]);
+  return legacy || pbkdf2;
 }
 
 function normalized(value: unknown): string | null {
