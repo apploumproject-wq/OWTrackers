@@ -4860,8 +4860,9 @@ export default {
             typeof exceptionNote !== "string" || exceptionNote.length > 500) {
           return json({ error: "invalid_employee_schedule" }, 400);
         }
+        const normalizedRestDays = (restDays as string[]).map((day) => day.trim());
         const requestDigest = await digestDataMutationRequest([{
-          userId, plannedStart, plannedEnd, restDays, isCustom, exceptionNote,
+          userId, plannedStart, plannedEnd, restDays: normalizedRestDays, isCustom, exceptionNote,
         }]);
         const previousReceipt = await env.DB.prepare(
           "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
@@ -4976,7 +4977,7 @@ export default {
           teamName,
           plannedStart,
           plannedEnd,
-          restDays: [...restDays] as string[],
+          restDays: normalizedRestDays,
           isCustom,
           ...(exceptionNote.trim() ? { exceptionNote: exceptionNote.trim() } : {}),
         };
@@ -4984,7 +4985,7 @@ export default {
           ...targetProfile,
           plannedStart,
           plannedEnd,
-          restDays: [...restDays] as string[],
+          restDays: normalizedRestDays,
         };
         const responseBody = { schedule };
         const statements: D1Statement[] = [
