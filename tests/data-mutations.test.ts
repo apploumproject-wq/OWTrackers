@@ -152,3 +152,33 @@ test("rejects malformed collection payloads and non-canonical admin config IDs",
     payload: { ...config, lunchBreakMinutes: 500 },
   }], new Map([["admin_config:__global__", null]]), now, ["aud-17"]), /INVALID_COLLECTION_PAYLOAD/);
 });
+
+test("accepts valid payloads for every supported global collection", () => {
+  const { db } = fakeDb();
+  const operations = [
+    { operation: "create" as const, collection: "companies" as const, recordId: "company-1", payload: companyPayload("company-1", "Company") },
+    { operation: "create" as const, collection: "tasks" as const, recordId: "task-1", payload: { id: "task-1", name: "Task", archived: false, createdAt: now } },
+    { operation: "create" as const, collection: "company_task_map" as const, recordId: "company-1", payload: { id: "company-1", taskIds: ["task-1"] } },
+    { operation: "create" as const, collection: "teams" as const, recordId: "team-1", payload: { id: "team-1", name: "Team", site: "Site", supervisorId: "supervisor-1", supervisorName: "Supervisor", defaultCompanyId: "company-1", productivityRate: 80, qualityScore: 95 } },
+    { operation: "create" as const, collection: "reference_times" as const, recordId: "ref-1", payload: { id: "ref-1", companyId: "company-1", taskId: "task-1", referenceMinutes: 8 } },
+    { operation: "create" as const, collection: "objectives" as const, recordId: "objective-1", payload: { id: "objective-1", scopeType: "employee", scopeId: "employee-1", companyId: "all", taskId: "all", period: "jour", targetDossiers: 10 } },
+    { operation: "create" as const, collection: "quality_criteria" as const, recordId: "criterion-1", payload: { id: "criterion-1", label: "Quality", active: true } },
+    { operation: "create" as const, collection: "admin_config" as const, recordId: "__global__", payload: { id: "__global__", lunchBreakMinutes: 60, morningBreakMinutes: 20, afternoonBreakMinutes: 20, lateToleranceMinutes: 5 } },
+    { operation: "create" as const, collection: "form_templates" as const, recordId: "template-1", payload: { id: "template-1", name: "Template", description: "", isPredefined: false, fields: [], createdAt: now, updatedAt: now, createdByName: "Admin" } },
+    { operation: "create" as const, collection: "projects" as const, recordId: "project-1", payload: {
+      id: "project-1", name: "Project", code: "PRJ-001", description: "", active: true,
+      assignedTeamIds: [], addedEmployeeIds: [], excludedEmployeeIds: [],
+      currentFormVersionId: "form-1", currentFormVersionNumber: 1,
+      formVersions: [{ id: "form-1", projectId: "project-1", versionNumber: 1, fields: [], publishedAt: now, publishedById: "admin-1", publishedByName: "Admin" }],
+      createdAt: now, createdByName: "Admin", updatedAt: now, companies: [], tasks: [],
+    } },
+  ];
+  const existingRecords = new Map(operations.map((operation) => [
+    operation.collection + ":" + operation.recordId,
+    null,
+  ]));
+  const result = buildGlobalDataMutationStatements(
+    db, admin, operations, existingRecords, now, operations.map((_, index) => "aud-valid-" + index),
+  );
+  assert.equal(result.results.length, 10);
+});
