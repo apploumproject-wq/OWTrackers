@@ -1077,12 +1077,12 @@ export default {
           const allowedRoles = ["admin", "manager", "supervisor", "employee"];
           if (username && !validUsername(username)) return json({ error: "invalid_username" }, 400);
           if (role === "admin" && !validUsername(username)) return json({ error: "invalid_username" }, 400);
-          if (role !== "admin" && (!matricule || matricule.length > 80 || /\\s/.test(matricule))) {
+          if (role !== "admin" && (!matricule || matricule.length > 80 || /\s/.test(matricule))) {
             return json({ error: "invalid_matricule" }, 400);
           }
-          if (matricule && (matricule.length > 80 || /\\s/.test(matricule))) return json({ error: "invalid_matricule" }, 400);
+          if (matricule && (matricule.length > 80 || /\s/.test(matricule))) return json({ error: "invalid_matricule" }, 400);
           if (fullName.length < 2 || fullName.length > 160) return json({ error: "invalid_full_name" }, 400);
-          if (email && (email.length > 254 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
+          if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return json({ error: "invalid_email" }, 400);
           if (!allowedRoles.includes(role)) return json({ error: "invalid_role" }, 400);
           if (password.length < 12 || password.length > 256) return json({ error: "password_too_short" }, 400);
 
@@ -1100,7 +1100,7 @@ export default {
             ? profileInput.supervisorId.trim().slice(0, 120) : "";
           const plannedStart = typeof profileInput.plannedStart === "string" ? profileInput.plannedStart.slice(0, 5) : "08:30";
           const plannedEnd = typeof profileInput.plannedEnd === "string" ? profileInput.plannedEnd.slice(0, 5) : "17:00";
-          const validClock = (value: string) => /^([01]\\d|2[0-3]):[0-5]\\d$/.test(value);
+          const validClock = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
           if (!validClock(plannedStart) || !validClock(plannedEnd)) return json({ error: "invalid_schedule_time" }, 400);
           const validDays = new Set(["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]);
           const rawRestDays = Array.isArray(profileInput.restDays)
