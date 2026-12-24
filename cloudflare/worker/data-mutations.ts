@@ -68,6 +68,13 @@ function validIsoTimestamp(value: unknown): value is string {
   return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
+function nextUpdatedAt(now: string, previous: string): string {
+  const nowMs = Date.parse(now);
+  const previousMs = Date.parse(previous);
+  if (!Number.isFinite(nowMs)) throw new Error("INVALID_MUTATION_TIMESTAMP");
+  return new Date(Math.max(nowMs, Number.isFinite(previousMs) ? previousMs + 1 : nowMs)).toISOString();
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -417,10 +424,11 @@ export function buildGlobalDataMutationStatements(
       }
       beforeJson = existing.payload;
       afterJson = JSON.stringify(payload);
+      updatedAt = nextUpdatedAt(now, existing.updated_at);
       const referenceGuard = buildReferenceGuard(collection, recordId, payload);
       statements.push(db.prepare(
         "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = ? AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) " + referenceGuard.sql
-      ).bind(afterJson, now, actor.id, collection, recordId, operation.expectedUpdatedAt, ...referenceGuard.values));
+      ).bind(afterJson, updatedAt, actor.id, collection, recordId, operation.expectedUpdatedAt, ...referenceGuard.values));
     } else if (operation.operation === "delete") {
       if (operation.payload !== undefined) throw new Error("DELETE_PAYLOAD_NOT_ALLOWED");
       if (!existing) throw new Error("DATA_RECORD_NOT_FOUND");
