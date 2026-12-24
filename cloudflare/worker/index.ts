@@ -1291,6 +1291,40 @@ export default {
         const body = await readJson(request);
         const userId = typeof body?.userId === "string" ? body.userId : "";
         if (!body || !userId) return json({ error: "invalid_request" }, 400);
+        const operationId = body.operationId;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        const password = typeof body.password === "string" ? body.password : "";
+        if (password && (password.length < 12 || password.length > 256)) return json({ error: "password_too_short" }, 400);
+        const profilePatch = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
+          ? body.profile as Record<string, unknown> : {};
+        const passwordFingerprint = password
+          ? await saltedMutationFingerprint(password, `${actor.id}:${operationId}:user-update`)
+          : null;
+        const requestDigest = await digestDataMutationRequest([{
+          userId,
+          username: typeof body.username === "string" ? body.username.trim() : null,
+          matricule: typeof body.matricule === "string" ? body.matricule.trim() : null,
+          email: typeof body.email === "string" ? body.email.trim().toLowerCase() : null,
+          fullName: typeof body.fullName === "string" ? body.fullName.trim() : null,
+          role: typeof body.role === "string" ? body.role : null,
+          accountStatus: typeof body.accountStatus === "string" ? body.accountStatus : null,
+          profilePatch,
+          passwordFingerprint,
+        }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
         const target = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>();
         if (!target) return json({ error: "user_not_found" }, 404);
 
@@ -1300,7 +1334,6 @@ export default {
         const fullName = body.fullName === undefined ? target.full_name : typeof body.fullName === "string" ? body.fullName.trim() : "";
         const role = body.role === undefined ? target.role : typeof body.role === "string" ? body.role : "";
         const accountStatus = body.accountStatus === undefined ? target.account_status : typeof body.accountStatus === "string" ? body.accountStatus : "";
-        const password = typeof body.password === "string" ? body.password : "";
         if (username && !validUsername(username)) return json({ error: "invalid_username" }, 400);
         if (role === "admin" && (typeof username !== "string" || !validUsername(username))) return json({ error: "invalid_username" }, 400);
         if (role !== "admin" && (!matricule || matricule.length > 80 || /\s/.test(matricule))) {
@@ -1324,8 +1357,6 @@ export default {
 
         let oldProfile: Record<string, unknown> = {};
         try { oldProfile = JSON.parse(target.profile_json) as Record<string, unknown>; } catch { /* ignore malformed profile */ }
-        const profilePatch = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
-          ? body.profile as Record<string, unknown> : {};
         const allowedProfileKeys = [
           "jobTitle", "hireDate", "site", "teamId", "supervisorId",
           "plannedStart", "plannedEnd", "restDays", "dailyTargetDossiers",
@@ -1407,6 +1438,7 @@ export default {
         const passwordHash = password ? await hashPassword(password) : target.password_hash;
         const before = { username: target.username, matricule: target.matricule, email: target.email, fullName: target.full_name, role: target.role, accountStatus: target.account_status };
         const after = { username: username || null, matricule: matricule || null, email: email || null, fullName, role, accountStatus };
+        const responseBody = { ok: true, user: { ...profile, id: userId, ...after, isPrimaryAdmin: target.is_primary_admin === 1 } };
         const statements: D1Statement[] = [
           env.DB.prepare(
             "UPDATE users SET username = ?, username_normalized = ?, matricule = ?, matricule_normalized = ?, email = ?, email_normalized = ?, full_name = ?, role = ?, account_status = ?, password_hash = ?, profile_json = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
@@ -1478,9 +1510,37 @@ export default {
         if (password || accountStatus !== "actif") {
           statements.push(env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?)").bind(now, userId, userId, now));
         }
+        statements.push(env.DB.prepare(
+          "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+        ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now));
+        statements.push(env.DB.prepare(`
+          INSERT INTO users (
+            id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          )
+          SELECT id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+        `).bind());
         try {
           await env.DB.batch(statements);
         } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
           if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
           const message = error instanceof Error ? error.message : "";
           if (/unique|constraint/i.test(message)) return json({ error: "user_update_conflict" }, 409);
@@ -1499,7 +1559,7 @@ export default {
           ).bind(userId).first<{ record_id: string }>();
           if (schedule) return json({ error: "user_schedule_not_removed" }, 500);
         }
-        return json({ ok: true, user: { ...profile, id: userId, ...after, isPrimaryAdmin: target.is_primary_admin === 1 } });
+        return json(responseBody);
       }
 
       // Read-only, role-filtered bootstrap. Collection names are fixed here;
