@@ -107,3 +107,18 @@ test("rejects malformed imported account hashes and inconsistent normalized iden
     /INVALID_USER_IMPORT_RECORD/,
   );
 });
+
+test("rejects business rows whose stored owner differs from their payload", () => {
+  const { db } = fakeDb();
+  const chunk: MigrationImportChunk = {
+    chunkKey: "app_records:activities:0", target: "app_records", collection: "activities", chunkIndex: 0,
+    records: [{
+      recordId: "activity-1", ownerUserId: "employee-1",
+      payload: { id: "activity-1", userId: "employee-2", type: "traitement" },
+    }],
+  };
+  assert.throws(
+    () => buildImportChunkStatements(db, "batch-1", chunk, digest, "admin-1", "2026-01-01T00:00:00.000Z"),
+    /INVALID_APP_RECORD_OWNER/,
+  );
+});
