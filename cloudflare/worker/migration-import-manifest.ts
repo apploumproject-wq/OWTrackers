@@ -67,12 +67,14 @@ export async function buildMigrationImportManifest(
   if (!plan.valid) throw new Error("INVALID_IMPORT_PLAN");
 
   const seenChunkKeys = new Set<string>();
+  const seenRecordIds = new Map<string, Set<string>>();
   const chunks: MigrationManifestChunk[] = [];
   for (const chunk of plan.chunks) {
     if (!chunk.chunkKey || seenChunkKeys.has(chunk.chunkKey) ||
         !Number.isInteger(chunk.chunkIndex) || chunk.chunkIndex < 0 ||
         !["users", "app_records", "supervisor_permissions", "planning_access"].includes(chunk.target) ||
-        !chunk.collection || chunk.records.length === 0) {
+        !chunk.collection || chunk.records.length === 0 || chunk.records.length > 100 ||
+        chunk.chunkKey !== `${chunk.target}:${chunk.collection}:${chunk.chunkIndex}`) {
       throw new Error("INVALID_IMPORT_CHUNK");
     }
     seenChunkKeys.add(chunk.chunkKey);
@@ -81,6 +83,11 @@ export async function buildMigrationImportManifest(
         new Set(recordIds).size !== recordIds.length) {
       throw new Error("INVALID_IMPORT_RECORD_IDS");
     }
+    const groupKey = `${chunk.target}:${chunk.collection}`;
+    const groupIds = seenRecordIds.get(groupKey) ?? new Set<string>();
+    if (recordIds.some((id) => groupIds.has(id))) throw new Error("DUPLICATE_IMPORT_RECORD_ACROSS_CHUNKS");
+    recordIds.forEach((id) => groupIds.add(id));
+    seenRecordIds.set(groupKey, groupIds);
     chunks.push({
       chunkKey: chunk.chunkKey,
       target: chunk.target,
