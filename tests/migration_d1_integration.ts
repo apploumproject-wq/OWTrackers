@@ -551,6 +551,24 @@ async function main() {
     profile: { teamId: "", plannedStart: "08:00", plannedEnd: "17:00" },
   }, managerCookie);
   assert.equal(managerCreatedEmployee.response.status, 201, JSON.stringify(managerCreatedEmployee.data));
+  const managerEmployeeId = managerCreatedEmployee.data.user.id as string;
+  const managerUpdateEmployeeBody = {
+    operationId: "operation-manager-update-employee-001",
+    userId: managerEmployeeId,
+    profile: { plannedStart: "09:30" },
+  };
+  const managerUpdatedEmployee = await api("/api/users/update", "POST", managerUpdateEmployeeBody, managerCookie);
+  assert.equal(managerUpdatedEmployee.response.status, 200, JSON.stringify(managerUpdatedEmployee.data));
+  const managerUpdateReplay = await api("/api/users/update", "POST", managerUpdateEmployeeBody, managerCookie);
+  assert.equal(managerUpdateReplay.response.status, 200, JSON.stringify(managerUpdateReplay.data));
+  assert.equal(managerUpdateReplay.data.replayed, true);
+
+  const managerCannotUpdateManager = await api("/api/users/update", "POST", {
+    operationId: "operation-manager-update-manager-001",
+    userId: createdManager.data.user.id,
+    role: "manager",
+  }, managerCookie);
+  assert.equal(managerCannotUpdateManager.response.status, 403);
 
   const managerCannotCreateManager = await api("/api/users", "POST", {
     operationId: "operation-manager-create-manager-001",
