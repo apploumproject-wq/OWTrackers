@@ -30,7 +30,7 @@ test("Pages API proxy forwards the original same-origin request to the bound Wor
   assert.equal(response.status, 200);
   assert.equal(forwarded[0]?.url, request.url);
   assert.equal(forwarded[0]?.headers.get("origin"), "https://owtrackers.example");
-  assert.equal(forwarded?.headers.get("cookie"), "__Host-owtrackers_session=opaque");
+  assert.equal(forwarded[0]?.headers.get("cookie"), "__Host-owtrackers_session=opaque");
   assert.match(response.headers.get("set-cookie") ?? "", /HttpOnly/);
 });
 
