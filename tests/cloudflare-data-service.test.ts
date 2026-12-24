@@ -204,3 +204,67 @@ test("mutation client rejects malformed results and empty batches", async () => 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Excel import client splits large files into idempotent ten-row requests", async () => {
+  const requests: Array<{ url: string; init?: RequestInit; body: any }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    requests.push({ url: String(input), init, body });
+    const createdAccounts = body.rows.map((row: any, index: number) => ({
+      id: `user-${requests.length}-${index}`,
+      fullName: row.fullName,
+      matricule: row.matricule,
+      role: "employee",
+      roleLabel: "Employé",
+      assignedProjects: ["PRJ-001 — Project One"],
+      provisionalPassword: `2026-OWT-${row.matricule}`,
+    }));
+    return new Response(JSON.stringify({
+      createdAccounts,
+      rejectedItems: [],
+      createdCount: createdAccounts.length,
+      rejectedCount: 0,
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      rowNumber: index + 2,
+      fullName: `Employee ${index + 1}`,
+      matricule: `EMP-${String(index + 1).padStart(3, "0")}`,
+      role: "employee" as const,
+      projectIds: ["project-1"],
+    }));
+    const result = await cloudflareDataService.importUsers("operation-excel-client-0001", rows);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests.map((request) => request.url), ["/api/users/import", "/api/users/import"]);
+    assert.deepEqual(requests.map((request) => request.body.rows.length), [10, 2]);
+    assert.equal(requests[0].body.operationId, "operation-excel-client-0001:excel:0");
+    assert.equal(requests[1].body.operationId, "operation-excel-client-0001:excel:1");
+    assert.ok(requests.every((request) => request.init?.credentials === "same-origin"));
+    assert.equal(result.createdCount, 12);
+    assert.equal(result.createdAccounts.length, 12);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Excel import client rejects invalid operation IDs and malformed responses", async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    createdAccounts: [],
+    rejectedItems: [],
+    createdCount: 1,
+    rejectedCount: 0,
+  }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.importUsers("short", [{ fullName: "Employee", matricule: "EMP-001" }]),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_operation_id",
+    );
+    await assert.rejects(
+      cloudflareDataService.importUsers("operation-excel-invalid-0001", [{ fullName: "Employee", matricule: "EMP-001" }]),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_excel_import_response",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
