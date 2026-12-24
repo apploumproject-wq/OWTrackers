@@ -866,6 +866,57 @@ async function main() {
   assert.equal(overlappingLeave.response.status, 409);
   assert.equal(overlappingLeave.data.error, "leave_period_conflict");
 
+  const deniedPlanningWrite = await api("/api/planning/manual-row", "POST", {
+    operationId: "operation-employee-planning-denied-001",
+    weekStartYmd: "2026-12-21",
+    dateYmd: "2026-12-22",
+    slotIndex: 0,
+    matricule: "IMPORT-001",
+    employeeName: "Employee One",
+    startTime: "09:00",
+    endTime: "17:00",
+    motif: "Test",
+    remplacant: "",
+  }, importedEmployeeCookie);
+  assert.equal(deniedPlanningWrite.response.status, 403);
+  const planningRowBody = {
+    operationId: "operation-admin-planning-row-create-001",
+    weekStartYmd: "2026-12-21",
+    dateYmd: "2026-12-22",
+    slotIndex: 0,
+    matricule: "IMPORT-001",
+    employeeName: "Employee One",
+    startTime: "09:00",
+    endTime: "17:00",
+    motif: "Remplacement",
+    remplacant: "IMPORT-002",
+  };
+  const createdPlanningRow = await api("/api/planning/manual-row", "POST", planningRowBody, cookie);
+  assert.equal(createdPlanningRow.response.status, 200, JSON.stringify(createdPlanningRow.data));
+  assert.equal(createdPlanningRow.data.row.matricule, "IMPORT-001");
+  const createdPlanningRowReplay = await api("/api/planning/manual-row", "POST", planningRowBody, cookie);
+  assert.equal(createdPlanningRowReplay.response.status, 200, JSON.stringify(createdPlanningRowReplay.data));
+  assert.equal(createdPlanningRowReplay.data.replayed, true);
+  const updatedPlanningRow = await api("/api/planning/manual-row", "POST", {
+    ...planningRowBody,
+    operationId: "operation-admin-planning-row-update-001",
+    motif: "Remplacement confirmé",
+  }, cookie);
+  assert.equal(updatedPlanningRow.response.status, 200, JSON.stringify(updatedPlanningRow.data));
+  assert.equal(updatedPlanningRow.data.row.motif, "Remplacement confirmé");
+  const deletedPlanningRow = await api("/api/planning/manual-row", "POST", {
+    ...planningRowBody,
+    operationId: "operation-admin-planning-row-delete-001",
+    matricule: "",
+    employeeName: "",
+    startTime: "",
+    endTime: "",
+    motif: "",
+    remplacant: "",
+  }, cookie);
+  assert.equal(deletedPlanningRow.response.status, 200, JSON.stringify(deletedPlanningRow.data));
+  assert.equal(deletedPlanningRow.data.deleted, true);
+
   const importedSupervisorLogin = await api("/api/auth/login", "POST", {
     identifier: "IMPORT-002",
     password: "2026-OWT-IMPORT-002",
