@@ -6,7 +6,7 @@ import { remapMigrationUserIds } from "./migration-remap";
 import { buildMigrationImportPlan } from "./migration-import-plan";
 import { buildMigrationImportManifest } from "./migration-import-manifest";
 import { acquireMigrationBatch } from "./migration-import-acquire";
-import { verifyMigrationChunk } from "./migration-import-manifest";
+import { verifyMigrationChunk, type MigrationImportManifest } from "./migration-import-manifest";
 import { applyImportChunkIdempotently } from "./migration-import-write";
 import { finalizeMigrationBatch } from "./migration-import-finalize";
 import { validateMigrationRelations } from "./migration-relations";
@@ -802,7 +802,7 @@ export default {
         if (state.status !== "running" && state.status !== "failed") {
           return json({ error: "migration_not_resumable", status: state.status }, 409);
         }
-        let manifest: { chunks: Array<{ chunkKey: string; target: string; collection: string; chunkIndex: number; recordIds: string[]; recordCount: number; contentDigest: string }> };
+        let manifest: MigrationImportManifest;
         try { manifest = JSON.parse(state.manifest_json) as typeof manifest; }
         catch { return json({ error: "migration_manifest_invalid" }, 500); }
         if (!manifest || !Array.isArray(manifest.chunks)) return json({ error: "migration_manifest_invalid" }, 500);
