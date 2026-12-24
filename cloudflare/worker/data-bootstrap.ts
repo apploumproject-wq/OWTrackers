@@ -41,6 +41,51 @@ function teamIsVisible(actor: BootstrapActor, teamId: unknown): boolean {
   return Boolean(team && actor.scope.teamIds.has(team));
 }
 
+
+export function resolveAccessibleProjectIds(
+  actor: { id: string; role: ScopeRole; teamId?: string | null },
+  projects: readonly unknown[],
+  accounts: readonly BootstrapAccount[],
+  teams: readonly { id: string; supervisorId: string }[],
+): ReadonlySet<string> {
+  const account = accounts.find((item) => item.id === actor.id && item.accountStatus === "actif");
+  if (!account) return new Set();
+  const validProjects = projects.map(object).filter((row): row is JsonRecord => row !== null);
+  if (actor.role === "admin" || actor.role === "manager") {
+    return new Set(validProjects.map((row) => id(row.id)).filter((value): value is string => value !== null));
+  }
+
+  const isAssigned = (employee: BootstrapAccount, project: JsonRecord): boolean => {
+    const added = Array.isArray(project.addedEmployeeIds) && project.addedEmployeeIds.includes(employee.id);
+    const excluded = Array.isArray(project.excludedEmployeeIds) && project.excludedEmployeeIds.includes(employee.id);
+    const teamIds = Array.isArray(project.assignedTeamIds) ? project.assignedTeamIds : [];
+    return added || Boolean(employee.teamId && teamIds.includes(employee.teamId) && !excluded);
+  };
+
+  if (actor.role === "employee") {
+    return new Set(validProjects
+      .filter((project) => project.active === true && isAssigned(account, project))
+      .map((project) => id(project.id))
+      .filter((value): value is string => value !== null));
+  }
+
+  const supervisedTeamIds = new Set([
+    ...(actor.teamId ? [actor.teamId] : []),
+    ...teams.filter((team) => team.supervisorId === actor.id).map((team) => team.id),
+  ]);
+  const supervisedEmployees = accounts.filter((employee) =>
+    employee.accountStatus === "actif" &&
+    employee.role === "employee" &&
+    (Boolean(employee.teamId && supervisedTeamIds.has(employee.teamId)) || employee.supervisorId === actor.id)
+  );
+  return new Set(validProjects.filter((project) => {
+    const assignedTeam = Array.isArray(project.assignedTeamIds) &&
+      project.assignedTeamIds.some((teamId) => supervisedTeamIds.has(String(teamId)));
+    return assignedTeam || isAssigned(account, project) ||
+      supervisedEmployees.some((employee) => isAssigned(employee, project));
+  }).map((project) => id(project.id)).filter((value): value is string => value !== null));
+}
+
 function projectIsVisible(actor: BootstrapActor, row: JsonRecord): boolean {
   const projectId = id(row.id);
   if (!projectId) return false;
