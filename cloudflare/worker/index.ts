@@ -13,6 +13,7 @@ import { rollbackMigrationBatch } from "./migration-import-rollback";
 import { stableJson } from "./migration-import-manifest";
 import { validateMigrationRelations } from "./migration-relations";
 import { hasBlockingMigration } from "./migration-write-guard";
+import { buildGlobalDataMutationStatements, type DataMutationRequest, type ExistingDataMutationRecord } from "./data-mutations";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -1399,6 +1400,86 @@ export default {
 
       // Effective permissions are calculated on the server; client-side role
       // changes cannot grant access to protected API resources.
+      if (path === "/api/data/mutations" && request.method === "POST") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin" && actor.role !== "manager") {
+          return json({ error: "forbidden" }, 403);
+        }
+        if (await hasBlockingMigration(env.DB)) {
+          return json({ error: "migration_in_progress" }, 503);
+        }
+
+        const parsed = await readJsonLimited(request, 5 * 1024 * 1024);
+        if (parsed.error) return json({ error: parsed.error }, parsed.error === "body_too_large" ? 413 : 400);
+        const operationsValue = parsed.value?.operations;
+        if (!Array.isArray(operationsValue) || !operationsValue.length || operationsValue.length > 25) {
+          return json({ error: "invalid_mutation_batch" }, 400);
+        }
+        const operations = operationsValue as DataMutationRequest[];
+        const existingRecords = new Map<string, ExistingDataMutationRecord | null>();
+
+        for (const operation of operations) {
+          if (!operation || typeof operation !== "object" ||
+              typeof operation.collection !== "string" ||
+              typeof operation.recordId !== "string" ||
+              !["create", "update", "delete"].includes(String(operation.operation))) {
+            return json({ error: "invalid_mutation_operation" }, 400);
+          }
+          if (operation.collection === "admin_config" && actor.role !== "admin") {
+            return json({ error: "forbidden_admin_config_mutation" }, 403);
+          }
+          const existing = await env.DB.prepare(
+            "SELECT payload, updated_at, owner_user_id FROM app_records WHERE collection = ? AND record_id = ?"
+          ).bind(operation.collection, operation.recordId).first<ExistingDataMutationRecord>();
+          const identity = operation.collection + ":" + operation.recordId;
+          if (operation.operation === "create") {
+            if (existing) return json({ error: "data_record_already_exists", collection: operation.collection, recordId: operation.recordId }, 409);
+            existingRecords.set(identity, null);
+            continue;
+          }
+          if (!existing) return json({ error: "data_record_not_found", collection: operation.collection, recordId: operation.recordId }, 404);
+          if (existing.owner_user_id !== null) {
+            return json({ error: "data_record_owner_mismatch", collection: operation.collection, recordId: operation.recordId }, 403);
+          }
+          if (typeof operation.expectedUpdatedAt !== "string" ||
+              operation.expectedUpdatedAt !== existing.updated_at) {
+            return json({ error: "data_record_version_conflict", collection: operation.collection, recordId: operation.recordId }, 409);
+          }
+          existingRecords.set(identity, existing);
+        }
+
+        const now = new Date().toISOString();
+        const auditIds = operations.map(() => "aud_" + crypto.randomUUID());
+        let built: ReturnType<typeof buildGlobalDataMutationStatements>;
+        try {
+          built = buildGlobalDataMutationStatements(env.DB, actor, operations, existingRecords, now, auditIds);
+        } catch (error) {
+          const code = error instanceof Error ? error.message : "invalid_mutation";
+          const status = code.startsWith("FORBIDDEN") ? 403 : 400;
+          return json({ error: code.toLowerCase() }, status);
+        }
+
+        try {
+          const results = await env.DB.batch(built.statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("DATA_MUTATION_BATCH_FAILED");
+          }
+        } catch (error) {
+          if (await hasBlockingMigration(env.DB)) {
+            return json({ error: "migration_in_progress" }, 503);
+          }
+          const message = error instanceof Error ? error.message : "";
+          if (/constraint failed|unique|DATA_MUTATION_BATCH_FAILED/i.test(message)) {
+            return json({ error: "data_mutation_conflict", message: "A record changed while this batch was being applied. No mutation was committed." }, 409);
+          }
+          throw error;
+        }
+
+        return json({ results: built.results });
+      }
+
       if (path.startsWith("/api/access/")) {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
