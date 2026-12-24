@@ -1138,7 +1138,7 @@ export default {
             }
           }
 
-          const identifiers = [username.toLowerCase(), matricule.toLowerCase(), email].filter(Boolean);
+          const identifiers = [(username || "").toLowerCase(), (matricule || "").toLowerCase(), (email || "").toLowerCase()].filter(Boolean);
           const placeholders = identifiers.map(() => "?").join(", ");
           const collisionSql = "SELECT id FROM users WHERE lower(COALESCE(username, '')) IN (" + placeholders + ") OR lower(COALESCE(matricule, '')) IN (" + placeholders + ") OR lower(COALESCE(email, '')) IN (" + placeholders + ") LIMIT 1";
           const collision = await env.DB.prepare(collisionSql).bind(...identifiers, ...identifiers, ...identifiers).first<{ id: string }>();
@@ -1301,7 +1301,7 @@ export default {
         const accountStatus = body.accountStatus === undefined ? target.account_status : typeof body.accountStatus === "string" ? body.accountStatus : "";
         const password = typeof body.password === "string" ? body.password : "";
         if (username && !validUsername(username)) return json({ error: "invalid_username" }, 400);
-        if (role === "admin" && !validUsername(username)) return json({ error: "invalid_username" }, 400);
+        if (role === "admin" && (typeof username !== "string" || !validUsername(username))) return json({ error: "invalid_username" }, 400);
         if (role !== "admin" && (!matricule || matricule.length > 80 || /\s/.test(matricule))) {
           return json({ error: "invalid_matricule" }, 400);
         }
@@ -1315,7 +1315,7 @@ export default {
           return json({ error: "primary_admin_protected" }, 409);
         }
 
-        const identifiers = [username.toLowerCase(), matricule.toLowerCase(), email].filter(Boolean);
+        const identifiers = [(username || "").toLowerCase(), (matricule || "").toLowerCase(), (email || "").toLowerCase()].filter(Boolean);
         const placeholders = identifiers.map(() => "?").join(", ");
         const collisionSql = "SELECT id FROM users WHERE id <> ? AND (lower(COALESCE(username, '')) IN (" + placeholders + ") OR lower(COALESCE(matricule, '')) IN (" + placeholders + ") OR lower(COALESCE(email, '')) IN (" + placeholders + ")) LIMIT 1";
         const collision = await env.DB.prepare(collisionSql).bind(userId, ...identifiers, ...identifiers, ...identifiers).first<{ id: string }>();
