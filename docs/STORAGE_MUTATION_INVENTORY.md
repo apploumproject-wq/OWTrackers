@@ -27,9 +27,9 @@ La mutation générique actuelle est volontairement limitée aux dix collections
 ### Comptes, équipes et référentiels
 
 - `initializePrimaryAdmin` : crée le premier compte et l'audit local ; à remplacer par l'initialisation serveur dédiée.
-- `createManagedUser` : écrit `users` et un horaire initial dans `schedules` ; ces deux écritures doivent être une seule transaction.
-- `importEmployeesFromExcel` : écrit plusieurs comptes, horaires et parfois projets/affectations ; doit devenir un import serveur borné, prévalidé et atomique par lot.
-- `updateManagedUser` : écrit le compte, peut modifier les horaires et les affectations projet ; ne pas découper en requêtes indépendantes.
+- `createManagedUser` : écrit `users` et un horaire initial dans `schedules` ; `POST /api/users` crée maintenant ces deux lignes dans une seule transaction D1 pour les rôles employee/supervisor. La route reste réservée à l'admin ; la création par manager et l'idempotence de cette route restent à traiter.
+- `importEmployeesFromExcel` : écrit plusieurs comptes, horaires et parfois projets/affectations ; l'import Excel serveur reste à construire, avec prévalidation et lots atomiques.
+- `updateManagedUser` : écrit le compte, peut modifier les horaires et les affectations projet ; la route Worker de mise à jour ne couvre pas encore cette transaction complète.
 - `setEmployeeAccountStatus` : modifie le statut du compte et journalise la décision ; l'accès doit être révoqué/filtré immédiatement côté Worker.
 - `saveEmployeeSchedule` : écrit `schedules` et recopie des champs horaires dans `users` ; transaction multi-collection nécessaire.
 - `saveTeam` : écrit `teams`, avec références superviseur et société par défaut ; vérifier ces références côté Worker.
