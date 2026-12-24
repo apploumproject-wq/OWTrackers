@@ -4392,6 +4392,460 @@ export default {
         return json(responseBody);
       }
 
+      if (request.method === "POST" && path === "/api/planning/day-row/add") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const dateYmd = body.dateYmd;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (typeof dateYmd !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateYmd) ||
+            new Date(dateYmd + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateYmd) {
+          return json({ error: "invalid_planning_date" }, 400);
+        }
+        const accessRow = await env.DB.prepare(
+          "SELECT enabled FROM planning_access WHERE user_id = ?"
+        ).bind(actor.id).first<{ enabled: number }>();
+        if (!canAccessPlanning(actor.role as "admin" | "manager" | "supervisor" | "employee", accessRow?.enabled)) {
+          return json({ error: "forbidden" }, 403);
+        }
+        const requestDigest = await digestDataMutationRequest([{ action: "add-day-row", dateYmd }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const countRow = await env.DB.prepare(
+          "SELECT payload, updated_at FROM app_records WHERE collection = 'planning_day_counts' AND record_id = ? AND owner_user_id IS NULL"
+        ).bind(dateYmd).first<{ payload: string; updated_at: string }>();
+        let storedCount = 10;
+        if (countRow) {
+          try {
+            const parsedCount = JSON.parse(countRow.payload) as Record<string, unknown>;
+            if (!Number.isSafeInteger(parsedCount.count) || Number(parsedCount.count) < 0) throw new Error("INVALID_COUNT");
+            storedCount = Number(parsedCount.count);
+          } catch {
+            return json({ error: "invalid_planning_day_count" }, 500);
+          }
+        }
+        const manualRows = await env.DB.prepare(
+          "SELECT payload FROM app_records WHERE collection = 'planning_manual_rows' AND owner_user_id IS NULL AND json_extract(payload, '$.dateYmd') = ?"
+        ).bind(dateYmd).all<{ payload: string }>();
+        let highestSlot = -1;
+        try {
+          for (const row of manualRows.results ?? []) {
+            const parsedRow = JSON.parse(row.payload) as Record<string, unknown>;
+            if (!Number.isSafeInteger(parsedRow.slotIndex) || Number(parsedRow.slotIndex) < 0) {
+              throw new Error("INVALID_SLOT");
+            }
+            highestSlot = Math.max(highestSlot, Number(parsedRow.slotIndex));
+          }
+        } catch {
+          return json({ error: "invalid_planning_row_data" }, 500);
+        }
+        const currentCount = Math.max(10, storedCount, highestSlot + 1);
+        const nextCount = currentCount + 1;
+        const previousActorUpdatedAt = Date.parse(actor.updated_at);
+        const previousCountUpdatedAt = countRow ? Date.parse(countRow.updated_at) : 0;
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousActorUpdatedAt) ? previousActorUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousCountUpdatedAt) ? previousCountUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const payload = JSON.stringify({ id: dateYmd, count: nextCount });
+        const responseBody = { count: nextCount };
+        const statements: D1Statement[] = [
+          countRow
+            ? env.DB.prepare(
+                "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'planning_day_counts' AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+              ).bind(payload, now, actor.id, dateYmd, countRow.updated_at)
+            : env.DB.prepare(
+                "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'planning_day_counts', ?, NULL, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+              ).bind(dateYmd, payload, now, now, actor.id),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+          env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'planning.day_row.add', 'planning_day', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, dateYmd,
+            countRow?.payload ?? null, payload, "Ajout d'une ligne au Planning", now),
+          env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
+          env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind(),
+        ];
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("PLANNING_DAY_ROW_ADD_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "planning_day_row_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/planning/manual-row/delete") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const dateYmd = body.dateYmd;
+        const slotIndex = body.slotIndex;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (typeof dateYmd !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateYmd) ||
+            new Date(dateYmd + "T00:00:00.000Z").toISOString().slice(0, 10) !== dateYmd ||
+            !Number.isSafeInteger(slotIndex) || Number(slotIndex) < 0 || Number(slotIndex) > 500) {
+          return json({ error: "invalid_planning_row" }, 400);
+        }
+        const accessRow = await env.DB.prepare(
+          "SELECT enabled FROM planning_access WHERE user_id = ?"
+        ).bind(actor.id).first<{ enabled: number }>();
+        if (!canAccessPlanning(actor.role as "admin" | "manager" | "supervisor" | "employee", accessRow?.enabled)) {
+          return json({ error: "forbidden" }, 403);
+        }
+        const requestDigest = await digestDataMutationRequest([{ action: "delete-day-row", dateYmd, slotIndex }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const rowsResult = await env.DB.prepare(
+          "SELECT record_id, payload, updated_at FROM app_records WHERE collection = 'planning_manual_rows' AND owner_user_id IS NULL AND json_extract(payload, '$.dateYmd') = ?"
+        ).bind(dateYmd).all<{ record_id: string; payload: string; updated_at: string }>();
+        const rows = rowsResult.results ?? [];
+        let highestSlot = -1;
+        let targetRow: { record_id: string; payload: string; updated_at: string } | null = null;
+        try {
+          for (const row of rows) {
+            const parsedRow = JSON.parse(row.payload) as Record<string, unknown>;
+            if (!Number.isSafeInteger(parsedRow.slotIndex) || Number(parsedRow.slotIndex) < 0) {
+              throw new Error("INVALID_SLOT");
+            }
+            const rowSlot = Number(parsedRow.slotIndex);
+            highestSlot = Math.max(highestSlot, rowSlot);
+            if (rowSlot === Number(slotIndex)) {
+              if (targetRow) throw new Error("DUPLICATE_SLOT");
+              targetRow = row;
+            }
+          }
+        } catch {
+          return json({ error: "invalid_planning_row_data" }, 500);
+        }
+        const countRow = await env.DB.prepare(
+          "SELECT payload, updated_at FROM app_records WHERE collection = 'planning_day_counts' AND record_id = ? AND owner_user_id IS NULL"
+        ).bind(dateYmd).first<{ payload: string; updated_at: string }>();
+        let storedCount = 10;
+        if (countRow) {
+          try {
+            const parsedCount = JSON.parse(countRow.payload) as Record<string, unknown>;
+            if (!Number.isSafeInteger(parsedCount.count) || Number(parsedCount.count) < 0) throw new Error("INVALID_COUNT");
+            storedCount = Number(parsedCount.count);
+          } catch {
+            return json({ error: "invalid_planning_day_count" }, 500);
+          }
+        }
+        const currentCount = Math.max(10, storedCount, highestSlot + 1);
+        const nextCount = Number(slotIndex) >= 10 ? Math.max(10, currentCount - 1) : currentCount;
+        const previousActorUpdatedAt = Date.parse(actor.updated_at);
+        const previousCountUpdatedAt = countRow ? Date.parse(countRow.updated_at) : 0;
+        const previousTargetUpdatedAt = targetRow ? Date.parse(targetRow.updated_at) : 0;
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousActorUpdatedAt) ? previousActorUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousCountUpdatedAt) ? previousCountUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousTargetUpdatedAt) ? previousTargetUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const responseBody = { count: nextCount };
+        const statements: D1Statement[] = [];
+        if (targetRow) {
+          statements.push(env.DB.prepare(
+            "DELETE FROM app_records WHERE collection = 'planning_manual_rows' AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(targetRow.record_id, targetRow.updated_at));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+        }
+        if (Number(slotIndex) >= 10) {
+          statements.push(env.DB.prepare(
+            "UPDATE app_records SET payload = json_set(payload, '$.slotIndex', json_extract(payload, '$.slotIndex') - 1), updated_at = ?, updated_by = ? WHERE collection = 'planning_manual_rows' AND owner_user_id IS NULL AND json_extract(payload, '$.dateYmd') = ? AND json_extract(payload, '$.slotIndex') > ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(now, actor.id, dateYmd, slotIndex));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+          const countPayload = JSON.stringify({ id: dateYmd, count: nextCount });
+          statements.push(
+            countRow
+              ? env.DB.prepare(
+                  "UPDATE app_records SET payload = ?, updated_at = ?, updated_by = ? WHERE collection = 'planning_day_counts' AND record_id = ? AND owner_user_id IS NULL AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+                ).bind(countPayload, now, actor.id, dateYmd, countRow.updated_at)
+              : env.DB.prepare(
+                  "INSERT INTO app_records (collection, record_id, owner_user_id, payload, created_at, updated_at, updated_by) SELECT 'planning_day_counts', ?, NULL, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+                ).bind(dateYmd, countPayload, now, now, actor.id),
+            env.DB.prepare(`
+              INSERT INTO users (
+                id, username, username_normalized, matricule, matricule_normalized,
+                email, email_normalized, full_name, role, account_status, is_primary_admin,
+                password_hash, profile_json, created_at, updated_at
+              )
+              SELECT id, username, username_normalized, matricule, matricule_normalized,
+                email, email_normalized, full_name, role, account_status, is_primary_admin,
+                password_hash, profile_json, created_at, updated_at
+              FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+            `).bind(),
+          );
+        }
+        if (targetRow || Number(slotIndex) >= 10) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'planning.manual_row.delete', 'planning_day', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, dateYmd,
+            targetRow?.payload ?? null, JSON.stringify({ count: nextCount, deletedSlot: Number(slotIndex) }),
+            "Suppression d'une ligne du Planning", now));
+        }
+        statements.push(env.DB.prepare(
+          "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+        ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now));
+        statements.push(env.DB.prepare(`
+          INSERT INTO users (
+            id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          )
+          SELECT id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+        `).bind());
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("PLANNING_MANUAL_ROW_DELETE_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "planning_row_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
+      if (request.method === "POST" && path === "/api/planning/access") {
+        const actor = await currentUser(request, env);
+        if (!actor) return json({ error: "authentication_required" }, 401);
+        if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+        const body = await readJson(request);
+        if (!body) return json({ error: "invalid_json" }, 400);
+        const operationId = body.operationId;
+        const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+        const authorized = body.authorized;
+        if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
+        if (!targetUserId || typeof authorized !== "boolean") return json({ error: "invalid_planning_access" }, 400);
+        const requestDigest = await digestDataMutationRequest([{ userId: targetUserId, authorized }]);
+        const previousReceipt = await env.DB.prepare(
+          "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+        ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+        if (previousReceipt) {
+          if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+            return json({ error: "operation_id_conflict" }, 409);
+          }
+          try {
+            const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+            return json({ ...previousResponse, replayed: true });
+          } catch {
+            return json({ error: "invalid_mutation_receipt" }, 500);
+          }
+        }
+        const targetUser = await env.DB.prepare(
+          "SELECT id, role, full_name FROM users WHERE id = ? AND account_status = 'actif'"
+        ).bind(targetUserId).first<{ id: string; role: string; full_name: string }>();
+        if (!targetUser) return json({ error: "user_not_found" }, 404);
+        if (targetUser.role === "admin") return json({ error: "admin_already_has_planning_access" }, 400);
+        const existingAccess = await env.DB.prepare(
+          "SELECT enabled, updated_at FROM planning_access WHERE user_id = ?"
+        ).bind(targetUserId).first<{ enabled: number; updated_at: string }>();
+        const currentAuthorized = existingAccess?.enabled === 1;
+        const previousActorUpdatedAt = Date.parse(actor.updated_at);
+        const previousAccessUpdatedAt = existingAccess ? Date.parse(existingAccess.updated_at) : 0;
+        const now = new Date(Math.max(
+          Date.now(),
+          Number.isFinite(previousActorUpdatedAt) ? previousActorUpdatedAt + 1 : Date.now(),
+          Number.isFinite(previousAccessUpdatedAt) ? previousAccessUpdatedAt + 1 : Date.now(),
+        )).toISOString();
+        const responseBody = { userId: targetUserId, authorized, changed: currentAuthorized !== authorized };
+        const statements: D1Statement[] = [];
+        if (authorized && !currentAuthorized) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO planning_access (user_id, enabled, updated_at, updated_by) SELECT ?, 1, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND account_status = 'actif') AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed')) ON CONFLICT(user_id) DO UPDATE SET enabled = 1, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+          ).bind(targetUserId, now, actor.id, targetUserId));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+        } else if (!authorized && currentAuthorized) {
+          statements.push(env.DB.prepare(
+            "DELETE FROM planning_access WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(targetUserId));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
+        }
+        if (currentAuthorized !== authorized) {
+          statements.push(env.DB.prepare(
+            "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, reason, created_at) VALUES (?, ?, 'planning.access', 'planning_access', ?, ?, ?, ?, ?)"
+          ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, targetUserId,
+            JSON.stringify({ authorized: currentAuthorized }),
+            JSON.stringify({ authorized, userName: targetUser.full_name }),
+            authorized ? "Autorisation d'accès au Planning" : "Retrait de l'accès au Planning", now));
+        }
+        statements.push(env.DB.prepare(
+          "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+        ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now));
+        statements.push(env.DB.prepare(`
+          INSERT INTO users (
+            id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          )
+          SELECT id, username, username_normalized, matricule, matricule_normalized,
+            email, email_normalized, full_name, role, account_status, is_primary_admin,
+            password_hash, profile_json, created_at, updated_at
+          FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+        `).bind());
+        try {
+          const results = await env.DB.batch(statements);
+          if (results.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("PLANNING_ACCESS_UPDATE_FAILED");
+          }
+        } catch (error) {
+          const committedReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (committedReceipt) {
+            if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+          if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+          const message = error instanceof Error ? error.message : "";
+          if (/unique|constraint/i.test(message)) return json({ error: "planning_access_conflict" }, 409);
+          throw error;
+        }
+        return json(responseBody);
+      }
+
       // Read-only, role-filtered bootstrap. Collection names are fixed here;
       // callers cannot choose arbitrary D1 collections or bypass row filtering.
       if (request.method === "GET" && path === "/api/data/bootstrap") {
