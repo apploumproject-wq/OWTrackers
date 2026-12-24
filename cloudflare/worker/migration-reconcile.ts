@@ -84,6 +84,7 @@ export function buildAccountReconciliationPlan(
   const items: AccountReconciliationItem[] = [];
   const sourceIds = new Set<string>();
   const sourceIdentifierOwners = new Map<string, Set<string>>();
+  const sourceLoginValueOwners = new Map<string, Set<string>>();
   const destinationById = new Map(destinationAccounts.map((account) => [account.id, account]));
   const destinationPrimaryAdmins = destinationAccounts.filter((account) => account.isPrimaryAdmin);
 
@@ -108,6 +109,9 @@ export function buildAccountReconciliationPlan(
       const owners = sourceIdentifierOwners.get(key) ?? new Set<string>();
       owners.add(account.id);
       sourceIdentifierOwners.set(key, owners);
+      const loginOwners = sourceLoginValueOwners.get(value) ?? new Set<string>();
+      loginOwners.add(account.id);
+      sourceLoginValueOwners.set(value, loginOwners);
     }
     if (account.passwordHash && !validLegacyHash(account.passwordHash)) {
       warnings.push("PASSWORD_HASH_UNRECOGNIZED:" + account.id);
@@ -117,6 +121,9 @@ export function buildAccountReconciliationPlan(
 
   for (const [key, owners] of sourceIdentifierOwners) {
     if (owners.size > 1) errors.push("SOURCE_IDENTIFIER_DUPLICATE:" + key);
+  }
+  for (const [value, owners] of sourceLoginValueOwners) {
+    if (owners.size > 1) errors.push("SOURCE_CROSS_FIELD_IDENTIFIER_COLLISION:" + value);
   }
 
   const primaryTarget = destinationPrimaryAdmins[0];
@@ -197,7 +204,10 @@ export function buildAccountReconciliationPlan(
   }
 
   return {
-    safeToPrepare: errors.length === 0 && items.every((item) => item.status === "match_existing" || item.status === "create_new"),
+    safeToPrepare: errors.length === 0 && items.every((item) =>
+      item.status === "match_existing" ||
+      (item.status === "create_new" && item.passwordStrategy === "import_legacy_hash")
+    ),
     requiresPrimaryAdminConfirmation: items.some((item) => item.status === "primary_admin_confirmation_required"),
     sourceAccountCount: sourceAccounts.length,
     destinationAccountCount: destinationAccounts.length,
