@@ -115,6 +115,9 @@ function migrationErrorMessage(code: string): string {
   if (code === "import_record_conflict") return "Une donnée existe déjà ou ne respecte pas les relations attendues. Aucune ligne de ce lot n'a été importée.";
   if (code === "rollback_precondition_failed") return "Le retour arrière a été refusé : des données ont changé depuis l'import. Aucune ligne n'a été supprimée.";
   if (code === "source_digest_mismatch") return "Le fichier sélectionné n'est pas exactement celui qui a été prévisualisé.";
+  if (code === "migration_state_manifest_mismatch") return "L’état de migration sur le serveur ne correspond plus à la sauvegarde sélectionnée.";
+  if (code === "migration_state_conflict") return "Les métadonnées du lot sont incohérentes. L’import est bloqué pour protéger les données.";
+  if (code === "migration_not_rollbackable") return "Ce lot n’est pas dans un état permettant un retour arrière.";
   return code;
 }
 
