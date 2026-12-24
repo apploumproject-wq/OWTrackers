@@ -52,7 +52,7 @@ test("unmapped required references block the plan without guessing", () => {
 
 test("per-user storage key collisions are reported and never merged", () => {
   const result = remapMigrationUserIds({
-    owtrackers_shift_v2_local-agent: { userId: "local-agent" },
+    "owtrackers_shift_v2_local-agent": { userId: "local-agent" },
     "owtrackers_shift_v2_cloud-agent": { userId: "cloud-agent" },
   }, ids);
   assert.equal(result.valid, false);
