@@ -31,10 +31,11 @@ const recordRows = [
 ];
 
 class FakeStatement {
-  constructor(private readonly query: string) {}
+  constructor(private readonly query: string, private readonly pendingImports = 0) {}
   bind(..._values: unknown[]): this { return this; }
 
   async first<T>(): Promise<T | null> {
+    if (this.query.includes("FROM migration_batches")) return { total: this.pendingImports } as T;
     if (this.query.includes("FROM sessions s JOIN users u")) return actorRow as T;
     if (this.query.includes("COUNT(*) AS total FROM app_records")) return { total: recordRows.length } as T;
     if (this.query.includes("FROM planning_access")) return null;
@@ -53,10 +54,10 @@ class FakeStatement {
   }
 }
 
-function testEnv(): Env {
+function testEnv(pendingImports = 0): Env {
   return {
     DB: {
-      prepare: (query: string) => new FakeStatement(query),
+      prepare: (query: string) => new FakeStatement(query, pendingImports),
     },
   } as unknown as Env;
 }
@@ -86,4 +87,17 @@ test("bootstrap route rejects requests without an authenticated session", async 
   const response = await worker.fetch(request, testEnv());
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), { error: "authentication_required" });
+});
+
+
+test("bootstrap refuses to expose partially imported data", async () => {
+  for (const pendingImports of [1, 2]) {
+    const request = new Request("https://owtrackers.example/api/data/bootstrap", {
+      method: "GET",
+      headers: { cookie: `__Host-owtrackers_session=${token}` },
+    });
+    const response = await worker.fetch(request, testEnv(pendingImports));
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "migration_in_progress" });
+  }
 });
