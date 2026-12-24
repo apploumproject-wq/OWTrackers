@@ -33,6 +33,7 @@ test("rollback rejects a backup whose digest differs from the stored migration b
     DB: {
       prepare(query: string) {
         return {
+          query,
           bind() { return this; },
           async first<T>() {
             if (query.includes("FROM sessions s JOIN users u")) return actor as T;
