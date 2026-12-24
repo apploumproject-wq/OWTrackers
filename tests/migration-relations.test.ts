@@ -24,7 +24,7 @@ const validEntries = () => ({
     addedEmployeeIds: ["employee"],
     excludedEmployeeIds: [],
     currentFormVersionId: "version-1",
-    formVersions: [{ id: "version-1", publishedById: "admin", sourceTemplateId: "template-1" }],
+    formVersions: [{ id: "version-1", projectId: "project-1", publishedById: "admin", sourceTemplateId: "template-1" }],
   }],
   owtrackers_activities_v3_employee: [{
     id: "activity-1", userId: "employee", projectId: "project-1", taskId: "task-1",
