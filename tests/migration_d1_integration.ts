@@ -792,6 +792,43 @@ async function main() {
   assert.equal(approvedOutingCompletion.response.status, 200, JSON.stringify(approvedOutingCompletion.data));
   assert.equal(approvedOutingCompletion.data.activity.authorizationStatus, "approuvee");
 
+  const createLeaveBody = {
+    operationId: "operation-admin-create-leave-001",
+    employeeId: importedEmployeeId,
+    startDate: "2026-12-25",
+    endDate: "2026-12-25",
+    startTime: "09:00",
+    endTime: "12:00",
+    motif: "Rendez-vous",
+    status: "en_attente",
+  };
+  const createdLeave = await api("/api/leaves", "POST", createLeaveBody, cookie);
+  assert.equal(createdLeave.response.status, 200, JSON.stringify(createdLeave.data));
+  assert.equal(createdLeave.data.leave.status, "en_attente");
+  const createdLeaveReplay = await api("/api/leaves", "POST", createLeaveBody, cookie);
+  assert.equal(createdLeaveReplay.response.status, 200, JSON.stringify(createdLeaveReplay.data));
+  assert.equal(createdLeaveReplay.data.replayed, true);
+  const leaveId = createdLeave.data.leave.id as string;
+  const approveLeaveBody = {
+    operationId: "operation-admin-approve-leave-001",
+    leaveId,
+    status: "valide",
+  };
+  const approvedLeave = await api("/api/leaves/update", "POST", approveLeaveBody, cookie);
+  assert.equal(approvedLeave.response.status, 200, JSON.stringify(approvedLeave.data));
+  assert.equal(approvedLeave.data.leave.status, "valide");
+  assert.ok(approvedLeave.data.leave.validatedAt);
+  const approvedLeaveReplay = await api("/api/leaves/update", "POST", approveLeaveBody, cookie);
+  assert.equal(approvedLeaveReplay.response.status, 200, JSON.stringify(approvedLeaveReplay.data));
+  assert.equal(approvedLeaveReplay.data.replayed, true);
+  const overlappingLeave = await api("/api/leaves", "POST", {
+    ...createLeaveBody,
+    operationId: "operation-admin-create-overlapping-leave-001",
+    status: "valide",
+  }, cookie);
+  assert.equal(overlappingLeave.response.status, 409);
+  assert.equal(overlappingLeave.data.error, "leave_period_conflict");
+
   const importedSupervisorLogin = await api("/api/auth/login", "POST", {
     identifier: "IMPORT-002",
     password: "2026-OWT-IMPORT-002",
