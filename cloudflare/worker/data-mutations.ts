@@ -78,7 +78,7 @@ function assertPayload(
   }
   const payload = value as Record<string, unknown>;
   if (payload.id !== recordId) throw new Error("INVALID_MUTATION_RECORD_ID");
-  if (collection === "admin_config" && recordId !== "global") {
+  if (collection === "admin_config" && recordId !== "__global__") {
     throw new Error("INVALID_ADMIN_CONFIG_ID");
   }
   return payload;
