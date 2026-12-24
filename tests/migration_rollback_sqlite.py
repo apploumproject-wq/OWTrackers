@@ -6,7 +6,7 @@ import sqlite3
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "cloudflare/worker/migration-import-rollback.ts").read_text(encoding="utf-8")
 
-template_queries = re.findall(r"db\.prepare\(\s*`([\s\S]*?)`\s*\)\.bind\(", SOURCE)
+template_queries = re.findall(r"db\.prepare\(\s*`([\s\S]*?)`,?\s*\)\.bind\(", SOURCE)
 assert len(template_queries) >= 5, f"expected 5 rollback SQL templates, found {len(template_queries)}"
 assertion_sql, app_delete_sql, planning_delete_sql, permissions_delete_sql, users_delete_sql = [
     query.strip() for query in template_queries[:5]
