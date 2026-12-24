@@ -1,3 +1,4 @@
+import { canAccessPlanning, resolveEffectivePermissions } from "./access-control";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -644,32 +645,26 @@ export default {
           "manage:employees", "manage:schedules", "manage:quality",
           "view:objectives_stats", "approve:outings", "export:reports",
         ];
-        const base: Record<string, string[]> = {
-          employee: ["view:own_dashboard", "execute:treatments", "view:own_activities", "view:own_history", "view:own_stats", "view:own_profile"],
-          manager: ["view:own_profile", "view:management_dashboard", "manage:employees", "manage:teams", "view:projects", "manage:projects", "manage:schedules", "manage:leaves", "manage:quality", "view:objectives_stats", "export:reports", "approve:outings"],
-          admin: ["view:own_profile", "view:management_dashboard", "manage:employees", "manage:teams", "view:projects", "manage:projects", "manage:schedules", "manage:leaves", "manage:quality", "view:objectives_stats", "export:reports", "manage:settings_permissions", "approve:outings"],
-        };
         const adminOnly = () => actor.role === "admin" ? null : json({ error: "forbidden" }, 403);
 
         if (request.method === "GET" && path === "/api/access/me") {
-          let permissions = base[actor.role] ?? [];
-          if (actor.role === "supervisor") {
-            const rows = await env.DB.prepare(
-              "SELECT permission, enabled FROM supervisor_permissions ORDER BY permission"
-            ).all<{ permission: string; enabled: number }>();
-            const configured = rows.results ?? [];
-            // An empty table means defaults; a saved all-disabled configuration
-            // is intentionally distinct and must remain empty.
-            const defaults = ["manage:employees", "manage:schedules", "manage:quality", "view:objectives_stats", "approve:outings"];
-            const selected = configured.length
-              ? configured.filter((row) => row.enabled === 1).map((row) => row.permission)
-              : defaults;
-            permissions = ["view:own_profile", "view:management_dashboard", "manage:leaves", "view:projects", ...selected];
-          }
+          const permissionRows = actor.role === "supervisor"
+            ? await env.DB.prepare(
+                "SELECT permission, enabled FROM supervisor_permissions ORDER BY permission"
+              ).all<{ permission: string; enabled: number }>()
+            : { results: [] as { permission: string; enabled: number }[] };
+          const permissions = resolveEffectivePermissions(
+            actor.role as "admin" | "manager" | "supervisor" | "employee",
+            permissionRows.results ?? [],
+          );
           const planning = await env.DB.prepare(
             "SELECT enabled FROM planning_access WHERE user_id = ?"
           ).bind(actor.id).first<{ enabled: number }>();
-          return json({ role: actor.role, permissions: [...new Set(permissions)], canAccessPlanning: actor.role === "admin" || planning?.enabled === 1 });
+          return json({
+            role: actor.role,
+            permissions,
+            canAccessPlanning: canAccessPlanning(actor.role as "admin" | "manager" | "supervisor" | "employee", planning?.enabled),
+          });
         }
 
         if (request.method === "GET" && path === "/api/access/supervisor-permissions") {
