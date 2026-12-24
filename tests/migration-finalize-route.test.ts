@@ -35,7 +35,7 @@ function makeEnv(changes: number): Env {
           async first<T>() {
             if (query.includes("FROM sessions s JOIN users u")) return actor as T;
             if (query.includes("SELECT b.status, s.manifest_json")) {
-              return { status: state.status, manifest_json: JSON.stringify(manifest) } as T;
+              return { status: state.status, source_digest: "a".repeat(64), manifest_json: JSON.stringify(manifest) } as T;
             }
             if (query.includes("SELECT status FROM migration_batches WHERE id = ?")) {
               return { status: state.status } as T;
