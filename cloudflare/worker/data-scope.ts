@@ -88,5 +88,5 @@ export function canAccessScopedRecord(
   }
 
   // Team aggregates are available to supervisors, never to individual employees.
-  return scope.allowTeamRecords && Boolean(record.teamId) && scope.teamIds.has(record.teamId);
+  return scope.allowTeamRecords && record.teamId !== null && record.teamId !== undefined && scope.teamIds.has(record.teamId);
 }
