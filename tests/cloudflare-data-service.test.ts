@@ -61,3 +61,63 @@ test("bootstrap client maps expired sessions to an explicit authentication error
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("bootstrap client verifies collection counts and stable account IDs", async () => {
+  const payload = validPayload();
+  payload.users = [{ fullName: "Missing ID" }] as never[];
+  payload.data.companies.push({ id: "company-2" });
+  globalThis.fetch = (async () => new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.getBootstrap(),
+      (error: unknown) => error instanceof CloudflareDataError &&
+        error.code === "invalid_bootstrap_response" && error.status === 502,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("bootstrap client rejects counts that do not match returned collection rows", async () => {
+  const payload = validPayload();
+  payload.counts.companies = 99;
+  globalThis.fetch = (async () => new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.getBootstrap(),
+      (error: unknown) => error instanceof CloudflareDataError &&
+        error.code === "invalid_bootstrap_response",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("bootstrap client uses same-origin credentials and disables caching", async () => {
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input);
+    requestInit = init;
+    return new Response(JSON.stringify(validPayload()), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    await cloudflareDataService.getBootstrap();
+    assert.equal(requestUrl, "/api/data/bootstrap");
+    assert.equal(requestInit?.method, "GET");
+    assert.equal(requestInit?.credentials, "same-origin");
+    assert.equal(requestInit?.cache, "no-store");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
