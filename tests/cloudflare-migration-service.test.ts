@@ -145,6 +145,7 @@ test("migration import client prepares, resumes state, uploads chunks sequential
     if (url === "/api/migration/prepare") {
       return new Response(JSON.stringify({
         batchId: "batch-1", status: "running", resumed: false, totalRecordCount: 1, chunkCount: 1,
+        userMapping: { "local-admin": "cloud-admin", "local-agent": "cloud-agent" }, newUserTargetIds: [],
       }), { status: 201, headers: { "content-type": "application/json" } });
     }
     if (url === "/api/migration/state?batchId=batch-1") {
@@ -201,7 +202,8 @@ test("migration import client resumes already acknowledged chunks without upload
     const url = String(input);
     urls.push(url);
     if (url === "/api/migration/prepare") {
-      return new Response(JSON.stringify({ batchId: "batch-1", status: "failed", resumed: true }), {
+      return new Response(JSON.stringify({ batchId: "batch-1", status: "failed", resumed: true, totalRecordCount: 1, chunkCount: 1,
+        userMapping: { "local-admin": "cloud-admin", "local-agent": "cloud-agent" }, newUserTargetIds: [] }), {
         status: 200, headers: { "content-type": "application/json" },
       });
     }
