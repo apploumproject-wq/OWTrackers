@@ -1455,6 +1455,20 @@ export default {
           statements.push(env.DB.prepare(
             "DELETE FROM app_records WHERE collection = 'schedules' AND record_id = ? AND owner_user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
           ).bind(userId, userId, userId, now));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users
+            WHERE is_primary_admin = 1
+              AND EXISTS (SELECT 1 FROM app_records WHERE collection = 'schedules' AND record_id = ?)
+            LIMIT 1
+          `).bind(userId));
         }
         statements.push(env.DB.prepare(
           "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) SELECT ?, ?, ?, 'user', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND updated_at = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
@@ -1480,8 +1494,8 @@ export default {
           if (!schedule) return json({ error: "user_schedule_not_updated" }, 500);
         } else {
           const schedule = await env.DB.prepare(
-            "SELECT record_id FROM app_records WHERE collection = 'schedules' AND record_id = ? AND owner_user_id = ?"
-          ).bind(userId, userId).first<{ record_id: string }>();
+            "SELECT record_id FROM app_records WHERE collection = 'schedules' AND record_id = ?"
+          ).bind(userId).first<{ record_id: string }>();
           if (schedule) return json({ error: "user_schedule_not_removed" }, 500);
         }
         return json({ ok: true, user: { ...profile, id: userId, ...after, isPrimaryAdmin: target.is_primary_admin === 1 } });
