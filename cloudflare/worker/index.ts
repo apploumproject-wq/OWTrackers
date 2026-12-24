@@ -3,7 +3,7 @@ import { filterBootstrapCollection, resolveAccessibleProjectIds, type BootstrapA
 import { resolveDataScope, type ScopeRole, type ScopeTeam } from "./data-scope";
 import { buildAccountReconciliationPlan, type DestinationMigrationAccount, type SourceMigrationAccount } from "./migration-reconcile";
 import { remapMigrationUserIds } from "./migration-remap";
-import { buildMigrationImportPlan } from "./migration-import-plan";
+import { buildMigrationImportPlan, type MigrationImportChunk } from "./migration-import-plan";
 import { buildMigrationImportManifest } from "./migration-import-manifest";
 import { acquireMigrationBatch } from "./migration-import-acquire";
 import { verifyMigrationChunk, type MigrationImportManifest } from "./migration-import-manifest";
