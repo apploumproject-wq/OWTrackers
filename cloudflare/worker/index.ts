@@ -954,14 +954,23 @@ export default {
             });
           }
         }
-        const result = await rollbackMigrationBatch(
-          env.DB,
-          batchId,
-          state.started_by,
-          receipts,
-          rollbackRecords,
-          new Date().toISOString(),
-        );
+        let result;
+        try {
+          result = await rollbackMigrationBatch(
+            env.DB,
+            batchId,
+            state.started_by,
+            receipts,
+            rollbackRecords,
+            new Date().toISOString(),
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "";
+          if (/constraint failed|MIGRATION_ROLLBACK_BATCH_FAILED|MIGRATION_ROLLBACK_NOT_COMMITTED/i.test(message)) {
+            return json({ error: "rollback_precondition_failed", message: "No rows were removed; the migration remains unchanged." }, 409);
+          }
+          throw error;
+        }
         if (result.status === "not_found") return json({ error: "migration_not_found" }, 404);
         if (result.status === "not_rollbackable") return json({ error: "migration_not_rollbackable", ...result }, 409);
         return json({ batchId, ...result });
