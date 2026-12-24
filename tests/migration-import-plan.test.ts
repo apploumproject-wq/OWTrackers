@@ -70,7 +70,7 @@ test("rejects duplicate activity IDs across different per-user keys", () => {
     id: "local-agent-2", username: "agent.two", fullName: "Agent Two", role: "employee",
     isPrimaryAdmin: false, passwordHash: hash, accountStatus: "actif",
   });
-  source.owtrackers_activities_v3_local_agent_2 = [{ id: "activity-1", userId: "local-agent-2", type: "traitement" }];
+  source["owtrackers_activities_v3_local-agent-2"] = [{ id: "activity-1", userId: "local-agent-2", type: "traitement" }];
   const plan = buildMigrationImportPlan(source, {
     ...mapping, "local-agent-2": "cloud-agent-2",
   }, new Set(["cloud-agent", "cloud-agent-2"]));
