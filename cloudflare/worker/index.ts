@@ -1081,7 +1081,7 @@ export default {
           const password = typeof body.password === "string" ? body.password : "";
           const allowedRoles = ["admin", "manager", "supervisor", "employee"];
           if (username && !validUsername(username)) return json({ error: "invalid_username" }, 400);
-          if (role === "admin" && !validUsername(username)) return json({ error: "invalid_username" }, 400);
+          if (role === "admin" && (typeof username !== "string" || !validUsername(username))) return json({ error: "invalid_username" }, 400);
           if (role !== "admin" && (!matricule || matricule.length > 80 || /\s/.test(matricule))) {
             return json({ error: "invalid_matricule" }, 400);
           }
