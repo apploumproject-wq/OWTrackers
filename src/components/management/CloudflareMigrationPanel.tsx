@@ -136,8 +136,8 @@ export function CloudflareMigrationPanel() {
     setProgress(null);
     setConfirmPrimaryAdmin(false);
     if (!file) return;
-    if (file.size > 50 * 1024 * 1024) {
-      setError("Fichier trop volumineux : la limite est de 50 Mo.");
+    if (file.size > 49 * 1024 * 1024) {
+      setError("Fichier trop volumineux : la limite locale est de 49 Mo (marge pour la requête JSON).");
       event.target.value = "";
       return;
     }
