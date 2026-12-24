@@ -73,12 +73,25 @@ test("permission and planning records are insert-only and strictly validated", (
   }, digest, "admin-1", "2026-01-01T00:00:00.000Z");
   assert.match(permissions.captured[0].sql, /^INSERT INTO supervisor_permissions/);
 
+  const malicious = fakeDb();
+  assert.throws(() => buildImportChunkStatements(malicious.db, "batch-1", {
+    chunkKey: "supervisor_permissions:supervisor_permissions:0",
+    target: "supervisor_permissions", collection: "supervisor_permissions", chunkIndex: 0,
+    records: [{ recordId: "admin:delete_everything", ownerUserId: null, payload: { permission: "admin:delete_everything", enabled: 1 } }],
+  }, digest, "admin-1", "2026-01-01T00:00:00.000Z"), /INVALID_PERMISSION_RECORD/);
+
   const planning = fakeDb();
   assert.throws(() => buildImportChunkStatements(planning.db, "batch-1", {
     chunkKey: "planning_access:planning_access:0",
     target: "planning_access", collection: "planning_access", chunkIndex: 0,
     records: [{ recordId: "employee-1", ownerUserId: "employee-1", payload: { userId: "employee-1", enabled: 0 } }],
   }, digest, "admin-1", "2026-01-01T00:00:00.000Z"), /INVALID_PLANNING_ACCESS_RECORD/);
+});
+
+test("rejects malformed timestamps and inconsistent chunk identities", () => {
+  const { db } = fakeDb();
+  assert.throws(() => buildImportChunkStatements(db, "batch-1", base, digest, "admin-1", "yesterday"), /INVALID_IMPORT_TIMESTAMP/);
+  assert.throws(() => buildImportChunkStatements(db, "batch-1", { ...base, chunkKey: "app_records:companies:9" }, digest, "admin-1", "2026-01-01T00:00:00.000Z"), /INVALID_CHUNK_IDENTITY/);
 });
 
 test("rejects unsupported targets, empty chunks and malformed digests", () => {
