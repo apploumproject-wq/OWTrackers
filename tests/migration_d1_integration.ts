@@ -750,6 +750,33 @@ async function main() {
   assert.equal(absentDuringPause.response.status, 409);
   assert.equal(absentDuringPause.data.error, "ACTIVE_TIMER_MUST_COMPLETE_FIRST");
 
+  const importedManagerLogin = await api("/api/auth/login", "POST", {
+    identifier: "IMPORT-003",
+    password: "2026-OWT-IMPORT-003",
+  });
+  assert.equal(importedManagerLogin.response.status, 200, JSON.stringify(importedManagerLogin.data));
+  const importedManagerCookieHeader = importedManagerLogin.response.headers.get("set-cookie");
+  assert.ok(importedManagerCookieHeader);
+  const importedManagerCookie = importedManagerCookieHeader.split(";")[0];
+  const startOutingBody = {
+    operationId: "operation-imported-manager-start-outing-001",
+    reason: "sortie_medecin",
+  };
+  const startedOuting = await api("/api/shift/start-outing", "POST", startOutingBody, importedManagerCookie);
+  assert.equal(startedOuting.response.status, 200, JSON.stringify(startedOuting.data));
+  assert.equal(startedOuting.data.shiftState.serviceStatus, "in_outing");
+  assert.equal(startedOuting.data.shiftState.activeTimer.type, "sortie");
+  assert.equal(startedOuting.data.shiftState.activeTimer.authorizationStatus, "en_attente");
+  const startedOutingReplay = await api("/api/shift/start-outing", "POST", startOutingBody, importedManagerCookie);
+  assert.equal(startedOutingReplay.response.status, 200, JSON.stringify(startedOutingReplay.data));
+  assert.equal(startedOutingReplay.data.replayed, true);
+  const absentDuringOuting = await api("/api/shift/transition", "POST", {
+    operationId: "operation-imported-manager-absent-during-outing-001",
+    status: "absent",
+  }, importedManagerCookie);
+  assert.equal(absentDuringOuting.response.status, 409);
+  assert.equal(absentDuringOuting.data.error, "ACTIVE_TIMER_MUST_COMPLETE_FIRST");
+
   console.log("Local D1 migration integration checks passed.");
 }
 
