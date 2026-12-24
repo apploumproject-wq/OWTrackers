@@ -115,6 +115,7 @@ export function filterBootstrapCollection(
 
   switch (collection) {
     // Reference data used by employee and management screens.
+    case "admin_config":
     case "companies":
     case "tasks":
     case "company_task_map":
@@ -202,7 +203,6 @@ export function filterBootstrapCollection(
     case "planning_day_counts":
       return actor.role === "admin" ? rows : [];
 
-    case "admin_config":
     case "audit_logs":
     case "legacy_audit_logs":
     case "supervisor_permissions":
