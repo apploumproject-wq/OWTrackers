@@ -55,7 +55,7 @@ export function validateMigrationRelations(entries: Record<string, unknown>): Mi
   }
 
   const check = (value: unknown, allowed: Set<string>, path: string, optional = false) => {
-    if (value === undefined || value === null || value === "") {
+    if (value === undefined || value === null || value === "" || value === "all") {
       if (!optional) issues.push({ code: "MISSING_RELATION", path });
       return;
     }
