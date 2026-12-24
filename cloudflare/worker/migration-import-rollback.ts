@@ -119,9 +119,11 @@ export async function rollbackMigrationBatch(
   });
 
   const countsByChunk = new Map<string, number>();
+  const receiptByKey = new Map(receipts.map((receipt) => [receipt.chunk_key, receipt]));
   for (const record of records) {
-    if (!receiptKeys.has(record.chunkKey) || !record.recordId.trim() ||
-        !validTimestamp(record.importedAt) ||
+    const receipt = receiptByKey.get(record.chunkKey);
+    if (!receiptKeys.has(record.chunkKey) || !receipt || record.importedAt !== receipt.imported_at ||
+        !record.recordId.trim() || !validTimestamp(record.importedAt) ||
         (record.ownerUserId !== null && !record.ownerUserId.trim())) {
       throw new Error("INVALID_MIGRATION_ROLLBACK_RECORDS");
     }
