@@ -1,0 +1,370 @@
+import React, { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, Cloud, Loader2, LogIn, LogOut, RefreshCw, ShieldCheck, UploadCloud } from "lucide-react";
+import { cloudflareAuthService, type CloudflareAuthUser } from "../../services/cloudflareAuthService";
+import {
+  cloudflareMigrationService,
+  type CloudflareMigrationBatch,
+  type CloudflareMigrationPreview,
+  type CloudflareMigrationProgress,
+} from "../../services/cloudflareMigrationService";
+import {
+  parseLocalMigrationBackup,
+  validateLocalMigrationBackup,
+  type LocalMigrationBackupV1,
+  type LocalMigrationValidationReport,
+} from "../../services/localMigrationBackup";
+
+type ConnectionState = "checking" | "unavailable" | "setup" | "login" | "ready";
+
+export function CloudflareMigrationPanel() {
+  const [connectionState, setConnectionState] = useState<ConnectionState>("checking");
+  const [cloudUser, setCloudUser] = useState<CloudflareAuthUser | null>(null);
+  const [setupSecret, setSetupSecret] = useState("");
+  const [username, setUsername] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [backup, setBackup] = useState<LocalMigrationBackupV1 | null>(null);
+  const [localReport, setLocalReport] = useState<LocalMigrationValidationReport | null>(null);
+  const [preview, setPreview] = useState<CloudflareMigrationPreview | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [confirmPrimaryAdmin, setConfirmPrimaryAdmin] = useState(false);
+  const [batchId, setBatchId] = useState("");
+  const [batchStatus, setBatchStatus] = useState("");
+  const [progress, setProgress] = useState<CloudflareMigrationProgress | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const status = await cloudflareAuthService.getStatus();
+        if (!active) return;
+        if (!status.initialized) {
+          setConnectionState("setup");
+          return;
+        }
+        const user = await cloudflareAuthService.getCurrentUser();
+        if (!active) return;
+        setCloudUser(user);
+        setConnectionState(user ? "ready" : "login");
+      } catch {
+        if (active) setConnectionState("unavailable");
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  const handleSetup = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const user = await cloudflareAuthService.initializePrimaryAdmin({
+        username,
+        fullName,
+        email,
+        password,
+        setupSecret,
+      });
+      setCloudUser(user);
+      setConnectionState("ready");
+      setSetupSecret("");
+      setPassword("");
+      setNotice("Compte administrateur Cloudflare initialisé. Le code et le mot de passe ne sont pas conservés dans le navigateur.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible d'initialiser le compte Cloudflare.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLogin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const user = await cloudflareAuthService.login(username, password);
+      setCloudUser(user);
+      setPassword("");
+      setConnectionState("ready");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Connexion Cloudflare impossible.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await cloudflareAuthService.logout();
+      setCloudUser(null);
+      setConnectionState("login");
+      setBatchId("");
+      setBatchStatus("");
+      setProgress(null);
+      setNotice("Session Cloudflare fermée.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de fermer la session Cloudflare.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSelectBackup = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    setError("");
+    setNotice("");
+    setBackup(null);
+    setLocalReport(null);
+    setPreview(null);
+    setFileName("");
+    setBatchId("");
+    setBatchStatus("");
+    setProgress(null);
+    setConfirmPrimaryAdmin(false);
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) {
+      setError("Fichier trop volumineux : la limite est de 50 Mo.");
+      event.target.value = "";
+      return;
+    }
+    setBusy(true);
+    try {
+      const parsed = parseLocalMigrationBackup(await file.text());
+      const local = validateLocalMigrationBackup(parsed);
+      setBackup(parsed);
+      setLocalReport(local);
+      setFileName(file.name);
+      if (!local.valid) {
+        setError("La validation locale a détecté des erreurs. Corrigez-les avant la prévisualisation serveur.");
+        return;
+      }
+      const remote = await cloudflareMigrationService.previewBackup(parsed);
+      setPreview(remote);
+      setNotice("Prévisualisation serveur terminée. Aucune donnée n'a encore été importée.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de lire ou vérifier cette sauvegarde.");
+    } finally {
+      setBusy(false);
+      event.target.value = "";
+    }
+  };
+
+  const canImport = Boolean(
+    backup && preview && localReport?.valid && preview.valid &&
+    preview.importPlan.valid && preview.remappingPlan.valid && preview.relationshipReport.valid &&
+    preview.accountReconciliation.errors.length === 0 &&
+    preview.accountReconciliation.items.every((item) => item.status !== "conflict") &&
+    confirmPrimaryAdmin
+  );
+
+  const handleImport = async () => {
+    if (!backup || !preview || !canImport) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setBatchStatus("running");
+    try {
+      const result = await cloudflareMigrationService.importBackup(
+        backup,
+        preview,
+        true,
+        (next: CloudflareMigrationProgress) => {
+          setBatchId(next.batchId);
+          setProgress(next);
+        },
+        (batch: CloudflareMigrationBatch) => {
+          setBatchId(batch.batchId);
+          setBatchStatus(batch.status);
+        },
+      );
+      setBatchId(result.batchId);
+      setBatchStatus("completed");
+      setNotice(result.alreadyCompleted
+        ? "Cette sauvegarde avait déjà été importée et finalisée."
+        : "Import terminé. Tous les lots ont été confirmés par le serveur.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "L'import a été interrompu. Vous pouvez le reprendre avec le même fichier.");
+      if (batchId) setBatchStatus("failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRollback = async () => {
+    if (!backup || !preview || !batchId || busy) return;
+    const confirmed = window.confirm(
+      "Confirmez-vous le retour arrière ? Seules les données encore identiques à celles importées seront supprimées. Si elles ont changé, le serveur refusera toute suppression."
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await cloudflareMigrationService.rollbackBackup(batchId, backup, preview.digest, true);
+      setBatchStatus("rolled_back");
+      setNotice(result.alreadyRolledBack ? "Ce lot avait déjà été annulé." : "Retour arrière terminé. Les données locales n'ont pas été modifiées.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Le retour arrière a été refusé ou a échoué.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const primaryAdminItem = preview?.accountReconciliation.items.find(
+    (item) => item.status === "primary_admin_confirmation_required",
+  );
+
+  return (
+    <section className="bg-white dark:bg-[#292631] border border-slate-200 dark:border-[#393342] rounded-lg p-5 space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Cloud className="w-4 h-4 text-[#A83CE2]" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Migration vers Cloudflare</h2>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-[#C8C2D0] mt-1">
+            Connexion Cloudflare distincte de votre session locale. Les données locales restent intactes.
+          </p>
+        </div>
+        {cloudUser && (
+          <button type="button" disabled={busy} onClick={handleLogout} className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 dark:border-[#51495E] rounded-lg text-xs font-semibold text-slate-700 dark:text-white disabled:opacity-50">
+            <LogOut className="w-3.5 h-3.5" /> Déconnexion
+          </button>
+        )}
+      </div>
+
+      {error && <div role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 px-3 py-2.5 text-xs text-red-700 dark:text-red-300">{error}</div>}
+      {notice && <div role="status" className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">{notice}</div>}
+
+      {connectionState === "checking" && (
+        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-[#C8C2D0]"><Loader2 className="w-4 h-4 animate-spin" /> Vérification du serveur Cloudflare…</div>
+      )}
+
+      {connectionState === "unavailable" && (
+        <div className="flex items-start gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-3 text-xs text-amber-800 dark:text-amber-200">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>Le Worker Cloudflare n'est pas encore joignable sur cette adresse. Aucun compte ni import n'a été modifié. Cette section sera utilisable après le déploiement du Worker et de sa base D1.</span>
+        </div>
+      )}
+
+      {connectionState === "setup" && (
+        <form onSubmit={handleSetup} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="sm:col-span-2 flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-white"><ShieldCheck className="w-4 h-4 text-[#A83CE2]" /> Initialiser le premier administrateur Cloudflare</div>
+          <label className="text-xs text-slate-600 dark:text-[#C8C2D0]">Identifiant<input required minLength={2} value={username} onChange={(e) => setUsername(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#51495E] bg-white dark:bg-[#211E27] px-3 py-2 text-sm text-slate-900 dark:text-white" /></label>
+          <label className="text-xs text-slate-600 dark:text-[#C8C2D0]">Nom complet<input required minLength={2} value={fullName} onChange={(e) => setFullName(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#51495E] bg-white dark:bg-[#211E27] px-3 py-2 text-sm text-slate-900 dark:text-white" /></label>
+          <label className="text-xs text-slate-600 dark:text-[#C8C2D0]">E-mail (facultatif)<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#51495E] bg-white dark:bg-[#211E27] px-3 py-2 text-sm text-slate-900 dark:text-white" /></label>
+          <label className="text-xs text-slate-600 dark:text-[#C8C2D0]">Mot de passe (12 caractères min.)<input type="password" required minLength={12} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#51495E] bg-white dark:bg-[#211E27] px-3 py-2 text-sm text-slate-900 dark:text-white" /></label>
+          <label className="sm:col-span-2 text-xs text-slate-600 dark:text-[#C8C2D0]">Code d'initialisation fourni lors de la configuration Cloudflare<input type="password" required value={setupSecret} onChange={(e) => setSetupSecret(e.target.value)} autoComplete="off" className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#51495E] bg-white dark:bg-[#211E27] px-3 py-2 text-sm text-slate-900 dark:text-white" /></label>
+          <div className="sm:col-span-2 flex justify-end"><button disabled={busy} type="submit" className="inline-flex items-center gap-2 rounded-lg bg-[#A83CE2] hover:bg-[#7624A8] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />} Initialiser</button></div>
+        </form>
+      )}
+
+      {connectionState === "login" && (
+        <form onSubmit={handleLogin} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="sm:col-span-2 text-xs font-semibold text-slate-800 dark:text-white">Connexion administrateur Cloudflare</div>
+          <label className="text-xs text-slate-600 dark:text-[#C8C2D0]">Identifiant<input required value={username} onChange={(e) => setUsername(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#51495E] bg-white dark:bg-[#211E27] px-3 py-2 text-sm text-slate-900 dark:text-white" /></label>
+          <label className="text-xs text-slate-600 dark:text-[#C8C2D0]">Mot de passe<input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-[#51495E] bg-white dark:bg-[#211E27] px-3 py-2 text-sm text-slate-900 dark:text-white" /></label>
+          <div className="sm:col-span-2 flex justify-end"><button disabled={busy} type="submit" className="inline-flex items-center gap-2 rounded-lg bg-[#A83CE2] hover:bg-[#7624A8] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />} Se connecter</button></div>
+        </form>
+      )}
+
+      {connectionState === "ready" && cloudUser && (
+        <div className="space-y-4">
+          {cloudUser.role !== "admin" ? (
+            <div className="text-xs text-red-700 dark:text-red-300">Le compte Cloudflare connecté doit avoir le rôle administrateur.</div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-600 dark:text-[#C8C2D0]">Connecté en tant que <strong className="text-slate-900 dark:text-white">{cloudUser.fullName}</strong></span>
+                <span className="text-[11px] font-semibold rounded bg-emerald-50 dark:bg-emerald-950/30 px-2 py-1 text-emerald-700 dark:text-emerald-300">Session sécurisée par cookie HttpOnly</span>
+              </div>
+
+              <div className="space-y-2">
+                <label className="inline-flex items-center gap-2 px-4 py-2 border border-slate-300 dark:border-[#51495E] rounded-lg text-xs font-semibold text-slate-700 dark:text-white cursor-pointer hover:bg-slate-50 dark:hover:bg-[#211E27]">
+                  <UploadCloud className="w-4 h-4" /> Choisir la sauvegarde JSON
+                  <input type="file" accept=".json,application/json" onChange={handleSelectBackup} disabled={busy} className="sr-only" />
+                </label>
+                {fileName && <p className="text-xs text-slate-500 dark:text-[#C8C2D0]">{fileName}</p>}
+              </div>
+
+              {localReport && (
+                <div className="rounded-lg border border-slate-200 dark:border-[#51495E] p-3 space-y-1.5 text-xs">
+                  <div className="font-semibold text-slate-900 dark:text-white">Contrôle local : {localReport.valid ? "valide" : "à corriger"}</div>
+                  <div className="text-slate-600 dark:text-[#C8C2D0]">{localReport.keyCount} rubriques · {localReport.recordCount} enregistrements · {localReport.accountCount} comptes</div>
+                </div>
+              )}
+
+              {preview && (
+                <div className="rounded-lg border border-slate-200 dark:border-[#51495E] p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white"><CheckCircle2 className="w-4 h-4 text-emerald-600" /> Prévisualisation Cloudflare — aucune écriture</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Rubriques</div><strong>{preview.keyCount}</strong></div>
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Enregistrements</div><strong>{preview.recordCount}</strong></div>
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Comptes source</div><strong>{preview.accountCount}</strong></div>
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Lots préparés</div><strong>{preview.importPlan.valid ? preview.importPlan.totalRecordCount : "—"}</strong></div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-white">Rapprochement des comptes</div>
+                    {preview.accountReconciliation.items.map((item) => (
+                      <div key={item.sourceUserId} className="flex flex-wrap justify-between gap-2 text-[11px] border-b border-slate-100 dark:border-[#393342] py-1.5">
+                        <span className="font-mono text-slate-700 dark:text-[#C8C2D0]">{item.sourceUserId}</span>
+                        <span className={item.status === "conflict" ? "text-red-600 dark:text-red-300" : "text-slate-600 dark:text-[#C8C2D0]"}>{item.status} {item.targetUserId ? "→ " + item.targetUserId : ""}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {primaryAdminItem && (
+                    <label className="flex items-start gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                      <input type="checkbox" checked={confirmPrimaryAdmin} onChange={(e) => setConfirmPrimaryAdmin(e.target.checked)} className="mt-0.5 accent-[#A83CE2]" />
+                      <span>Je confirme que l'administrateur principal source <strong>{primaryAdminItem.sourceUserId}</strong> sera rattaché au compte Cloudflare <strong>{primaryAdminItem.targetUserId ?? preview.accountReconciliation.primaryAdminTargetId}</strong>. Son mot de passe Cloudflare sera conservé.</span>
+                    </label>
+                  )}
+                  {!preview.importPlan.valid && <p className="text-xs text-red-700 dark:text-red-300">Plan d'import invalide : {preview.importPlan.issues.map((item) => item.code).join(", ")}</p>}
+                  {!preview.relationshipReport.valid && <p className="text-xs text-red-700 dark:text-red-300">Relations invalides : {preview.relationshipReport.issues.map((item) => item.code).join(", ")}</p>}
+                  {preview.accountReconciliation.errors.length > 0 && <p className="text-xs text-red-700 dark:text-red-300">Conflits de comptes : {preview.accountReconciliation.errors.join(", ")}</p>}
+                  {preview.accountReconciliation.warnings.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-300">Avertissements : {preview.accountReconciliation.warnings.join(", ")}</p>}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <span className="text-[11px] text-slate-500 dark:text-[#C8C2D0]">Empreinte : {preview.digest.slice(0, 12)}…</span>
+                    <button type="button" onClick={handleImport} disabled={busy || !canImport} className="inline-flex items-center gap-2 rounded-lg bg-[#A83CE2] hover:bg-[#7624A8] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />} Importer / reprendre
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {progress && (
+                <div className="rounded-lg border border-slate-200 dark:border-[#51495E] p-3 space-y-2 text-xs">
+                  <div className="flex justify-between gap-2"><span className="font-semibold text-slate-900 dark:text-white">Progression de l'import</span><span className="font-mono">{progress.importedChunkCount}/{progress.chunkCount} lots</span></div>
+                  <div className="h-2 rounded-full bg-slate-100 dark:bg-[#211E27] overflow-hidden"><div className="h-full bg-[#A83CE2]" style={{ width: progress.chunkCount ? (progress.importedChunkCount / progress.chunkCount * 100) + "%" : "100%" }} /></div>
+                  <div className="text-slate-600 dark:text-[#C8C2D0]">{progress.importedRecordCount}/{progress.totalRecordCount} enregistrements confirmés · lot {progress.batchId}</div>
+                </div>
+              )}
+
+              {batchId && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-[#51495E] p-3">
+                  <div className="text-xs">
+                    <div className="font-semibold text-slate-900 dark:text-white">Lot : <span className="font-mono">{batchId}</span></div>
+                    <div className="text-slate-500 dark:text-[#C8C2D0]">État : {batchStatus || "à vérifier"}</div>
+                  </div>
+                  {batchStatus !== "rolled_back" && (
+                    <button type="button" disabled={busy || !preview || !backup} onClick={handleRollback} className="px-3 py-2 rounded-lg border border-red-300 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300 disabled:opacity-50">
+                      Annuler cet import
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
