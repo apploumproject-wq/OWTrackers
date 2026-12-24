@@ -5,6 +5,7 @@ import { buildAccountReconciliationPlan, type DestinationMigrationAccount, type 
 import { remapMigrationUserIds } from "./migration-remap";
 import { buildMigrationImportPlan } from "./migration-import-plan";
 import { validateMigrationRelations } from "./migration-relations";
+import { hasBlockingMigration } from "./migration-write-guard";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -305,6 +306,7 @@ export default {
       }
 
       if (request.method === "POST" && path === "/api/auth/setup") {
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
         if (!env.SETUP_SECRET || !constantTimeEqual(request.headers.get("x-owtrackers-setup-key") ?? "", env.SETUP_SECRET)) {
           return json({ error: "setup_not_authorized" }, 403);
         }
@@ -532,6 +534,9 @@ export default {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
         if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (request.method === "POST" && await hasBlockingMigration(env.DB)) {
+          return json({ error: "migration_in_progress" }, 503);
+        }
 
         if (request.method === "GET") {
           const rows = await env.DB.prepare(
@@ -618,6 +623,7 @@ export default {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
         if (actor.role !== "admin") return json({ error: "forbidden" }, 403);
+        if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
         const body = await readJson(request);
         const userId = typeof body?.userId === "string" ? body.userId : "";
         if (!body || !userId) return json({ error: "invalid_request" }, 400);
@@ -891,6 +897,9 @@ export default {
           "view:objectives_stats", "approve:outings", "export:reports",
         ];
         const adminOnly = () => actor.role === "admin" ? null : json({ error: "forbidden" }, 403);
+        if (request.method === "POST" && await hasBlockingMigration(env.DB)) {
+          return json({ error: "migration_in_progress" }, 503);
+        }
 
         if (request.method === "GET" && path === "/api/access/me") {
           const permissionRows = actor.role === "supervisor"
