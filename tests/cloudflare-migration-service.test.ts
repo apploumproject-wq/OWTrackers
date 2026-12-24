@@ -230,6 +230,11 @@ test("migration import client resumes already acknowledged chunks without upload
         ],
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
+    if (url === "/api/migration/chunk") {
+      return new Response(JSON.stringify({ batchId: "batch-1", chunkKey: "app_records:companies:0", status: "imported" }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
     if (url === "/api/migration/finalize") {
       return new Response(JSON.stringify({ status: "completed", alreadyCompleted: false }), {
         status: 200, headers: { "content-type": "application/json" },
