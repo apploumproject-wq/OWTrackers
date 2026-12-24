@@ -84,6 +84,8 @@ export interface CloudflareMigrationBatch {
   resumed: boolean;
   totalRecordCount?: number;
   chunkCount?: number;
+  userMapping: Record<string, string>;
+  newUserTargetIds: string[];
 }
 
 export interface CloudflareMigrationBatchState {
@@ -148,37 +150,24 @@ async function postMigrationJson<T>(path: string, body: unknown): Promise<T> {
   return payload as T;
 }
 
-function buildConfirmedMapping(
+function buildCandidateMapping(
   backup: LocalMigrationBackupV1,
   preview: CloudflareMigrationPreview,
-): { userMapping: Record<string, string>; newUserTargetIds: Set<string>; primaryAdminSourceId: string; primaryAdminTargetId: string } {
+): { userMapping: Record<string, string>; primaryAdminSourceId: string; primaryAdminTargetId: string } {
   const accountsValue = backup.entries.owtrackers_accounts_v2;
   const sourceAccounts = Array.isArray(accountsValue) ? accountsValue as Array<Record<string, unknown>> : [];
   const primaryAccounts = sourceAccounts.filter((account) => account.isPrimaryAdmin === true);
   if (primaryAccounts.length !== 1) throw new Error("La sauvegarde doit contenir exactement un administrateur principal.");
-  const primaryAdminTargetId = preview.accountReconciliation.primaryAdminTargetId;
-  if (!primaryAdminTargetId) throw new Error("Aucun administrateur principal Cloudflare n'a été identifié.");
-  if (preview.accountReconciliation.errors.length) {
-    throw new Error("La réconciliation des comptes contient des conflits qui doivent être corrigés avant l'import.");
-  }
 
   const userMapping: Record<string, string> = {};
-  const newUserTargetIds = new Set<string>();
   for (const item of preview.accountReconciliation.items) {
-    if (item.status === "conflict") throw new Error("Un compte source présente un conflit d'identité.");
-    if (item.status === "create_new") {
-      userMapping[item.sourceUserId] = item.sourceUserId;
-      newUserTargetIds.add(item.sourceUserId);
-    } else {
-      if (!item.targetUserId) throw new Error("Un compte n'a pas de destination confirmée.");
-      userMapping[item.sourceUserId] = item.targetUserId;
-    }
+    if (item.status === "create_new") userMapping[item.sourceUserId] = item.sourceUserId;
+    else if (item.targetUserId) userMapping[item.sourceUserId] = item.targetUserId;
   }
   return {
     userMapping,
-    newUserTargetIds,
     primaryAdminSourceId: String(primaryAccounts[0].id ?? ""),
-    primaryAdminTargetId,
+    primaryAdminTargetId: preview.accountReconciliation.primaryAdminTargetId ?? "",
   };
 }
 
@@ -190,21 +179,35 @@ export const cloudflareMigrationService = {
   ): Promise<{ batch: CloudflareMigrationBatch; plan: ReturnType<typeof buildMigrationImportPlan>; manifest: MigrationImportManifest }> {
     if (!confirmPrimaryAdmin) throw new Error("La confirmation explicite de l’administrateur principal est obligatoire.");
     if (!preview.valid) throw new Error("La sauvegarde doit être valide avant la préparation.");
-    const mapping = buildConfirmedMapping(backup, preview);
-    const plan = buildMigrationImportPlan(backup.entries, mapping.userMapping, mapping.newUserTargetIds);
-    if (!plan.valid) {
-      throw new Error("Le plan d'import contient des erreurs : " + plan.issues.map((issue) => issue.code).join(", "));
-    }
-    const manifest = await buildMigrationImportManifest(plan, preview.digest);
+    const candidate = buildCandidateMapping(backup, preview);
     const batch = await postMigrationJson<CloudflareMigrationBatch>("/api/migration/prepare", {
       backup,
       sourceDigest: preview.digest,
-      primaryAdminSourceId: mapping.primaryAdminSourceId,
-      primaryAdminTargetId: mapping.primaryAdminTargetId,
-      userMapping: mapping.userMapping,
+      primaryAdminSourceId: candidate.primaryAdminSourceId,
+      primaryAdminTargetId: candidate.primaryAdminTargetId,
+      userMapping: candidate.userMapping,
     });
-    if (!batch.batchId || !["running", "failed", "completed"].includes(batch.status)) {
+    if (!batch.batchId || !["running", "failed", "completed"].includes(batch.status) ||
+        !batch.userMapping || typeof batch.userMapping !== "object" || Array.isArray(batch.userMapping) ||
+        !Array.isArray(batch.newUserTargetIds)) {
       throw new CloudflareMigrationPreviewError("La réponse de préparation Cloudflare est invalide.", 502, "invalid_migration_prepare_response");
+    }
+    const plan = buildMigrationImportPlan(backup.entries, batch.userMapping, new Set(batch.newUserTargetIds));
+    if (!plan.valid) {
+      throw new CloudflareMigrationPreviewError(
+        "Le plan local reconstruit ne correspond pas au mapping enregistré sur le serveur.",
+        409,
+        "migration_state_manifest_mismatch",
+      );
+    }
+    const manifest = await buildMigrationImportManifest(plan, preview.digest);
+    if ((batch.totalRecordCount !== undefined && batch.totalRecordCount !== manifest.totalRecordCount) ||
+        (batch.chunkCount !== undefined && batch.chunkCount !== manifest.chunks.length)) {
+      throw new CloudflareMigrationPreviewError(
+        "Le manifeste reconstruit ne correspond pas au lot conservé sur le serveur.",
+        409,
+        "migration_state_manifest_mismatch",
+      );
     }
     return { batch, plan, manifest };
   },
