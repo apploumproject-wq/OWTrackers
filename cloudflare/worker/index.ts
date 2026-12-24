@@ -14,7 +14,7 @@ import { stableJson } from "./migration-import-manifest";
 import { validateMigrationRelations } from "./migration-relations";
 import { hasBlockingMigration } from "./migration-write-guard";
 import { buildGlobalDataMutationStatements, type DataMutationRequest, type ExistingDataMutationRecord } from "./data-mutations";
-import { digestDataMutationRequest, isValidDataMutationOperationId } from "./data-mutation-idempotency";
+import { digestDataMutationRequest, isValidDataMutationOperationId, keyedMutationFingerprint } from "./data-mutation-idempotency";
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
@@ -1071,6 +1071,8 @@ export default {
         if (request.method === "POST") {
           const body = await readJson(request);
           if (!body) return json({ error: "invalid_json" }, 400);
+          const operationId = body.operationId;
+          if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
           const username = typeof body.username === "string" ? body.username.trim() : "";
           const matricule = typeof body.matricule === "string" ? body.matricule.trim() : "";
           const fullName = typeof body.fullName === "string" ? body.fullName.trim() : "";
@@ -1092,12 +1094,6 @@ export default {
           }
           if (password.length < 12 || password.length > 256) return json({ error: "password_too_short" }, 400);
 
-          const identifiers = [username.toLowerCase(), matricule.toLowerCase(), email].filter(Boolean);
-          const placeholders = identifiers.map(() => "?").join(", ");
-          const collisionSql = "SELECT id FROM users WHERE lower(COALESCE(username, '')) IN (" + placeholders + ") OR lower(COALESCE(matricule, '')) IN (" + placeholders + ") OR lower(COALESCE(email, '')) IN (" + placeholders + ") LIMIT 1";
-          const collision = await env.DB.prepare(collisionSql).bind(...identifiers, ...identifiers, ...identifiers).first<{ id: string }>();
-          if (collision) return json({ error: "identifier_already_used" }, 409);
-
           const profileInput = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile)
             ? body.profile as Record<string, unknown> : {};
           const scheduledRole = role === "employee" || role === "supervisor";
@@ -1114,6 +1110,39 @@ export default {
             : [];
           if (rawRestDays.some((day) => !validDays.has(day))) return json({ error: "invalid_rest_days" }, 400);
           const restDays = Array.from(new Set(rawRestDays.length ? rawRestDays : ["Samedi", "Dimanche"]));
+          const profileDigest = {
+            jobTitle: typeof profileInput.jobTitle === "string" ? profileInput.jobTitle.slice(0, 120) : "",
+            hireDate: typeof profileInput.hireDate === "string" ? profileInput.hireDate.slice(0, 10) : null,
+            site: typeof profileInput.site === "string" && profileInput.site.trim() ? profileInput.site.slice(0, 120) : "Siège",
+            teamId, supervisorId, plannedStart, plannedEnd, restDays,
+            dailyTargetDossiers: typeof profileInput.dailyTargetDossiers === "number" && Number.isFinite(profileInput.dailyTargetDossiers)
+              ? Math.max(0, Math.min(100000, Math.floor(profileInput.dailyTargetDossiers))) : null,
+          };
+          const passwordFingerprint = await keyedMutationFingerprint(env.SESSION_SECRET, password);
+          const requestDigest = await digestDataMutationRequest([{
+            username: username || null, matricule: matricule || null, fullName,
+            email: email || null, role, profile: profileDigest, passwordFingerprint,
+          }]);
+          const previousReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (previousReceipt) {
+            if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
+
+          const identifiers = [username.toLowerCase(), matricule.toLowerCase(), email].filter(Boolean);
+          const placeholders = identifiers.map(() => "?").join(", ");
+          const collisionSql = "SELECT id FROM users WHERE lower(COALESCE(username, '')) IN (" + placeholders + ") OR lower(COALESCE(matricule, '')) IN (" + placeholders + ") OR lower(COALESCE(email, '')) IN (" + placeholders + ") LIMIT 1";
+          const collision = await env.DB.prepare(collisionSql).bind(...identifiers, ...identifiers, ...identifiers).first<{ id: string }>();
+          if (collision) return json({ error: "identifier_already_used" }, 409);
 
           let teamName = "";
           if (teamId) {
@@ -1155,6 +1184,10 @@ export default {
           const userId = "usr_" + hex(crypto.getRandomValues(new Uint8Array(16)));
           const now = new Date().toISOString();
           const passwordHash = await hashPassword(password);
+          const responseBody = { user: {
+            ...profile, id: userId, username: username || undefined, matricule: matricule || undefined,
+            email: email || undefined, fullName, role, accountStatus: "actif", isPrimaryAdmin: false,
+          } };
           const statements = [
             env.DB.prepare(
               "INSERT INTO users (id, username, username_normalized, matricule, matricule_normalized, email, email_normalized, full_name, role, account_status, is_primary_admin, password_hash, profile_json, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'actif', 0, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
@@ -1197,6 +1230,20 @@ export default {
             "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) SELECT ?, ?, ?, 'user', ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
           ).bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, "user.create", userId,
             JSON.stringify({ username: username || null, matricule: matricule || null, email: email || null, fullName, role, accountStatus: "actif" }), now, userId));
+          statements.push(env.DB.prepare(
+            "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+          ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now));
+          statements.push(env.DB.prepare(`
+            INSERT INTO users (
+              id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            )
+            SELECT id, username, username_normalized, matricule, matricule_normalized,
+              email, email_normalized, full_name, role, account_status, is_primary_admin,
+              password_hash, profile_json, created_at, updated_at
+            FROM users WHERE is_primary_admin = 1 AND changes() = 0 LIMIT 1
+          `).bind());
 
           try {
             const results = await env.DB.batch(statements);
@@ -1205,6 +1252,21 @@ export default {
               throw new Error("USER_CREATE_BATCH_FAILED");
             }
           } catch (error) {
+            const committedReceipt = await env.DB.prepare(
+              "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+            ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+            if (committedReceipt) {
+              if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+                return json({ error: "operation_id_conflict" }, 409);
+              }
+              try {
+                const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+                return json({ ...previousResponse, replayed: true });
+              } catch {
+                return json({ error: "invalid_mutation_receipt" }, 500);
+              }
+            }
+            if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
             const message = error instanceof Error ? error.message : "";
             if (/unique|constraint/i.test(message)) return json({ error: "user_creation_conflict" }, 409);
             throw error;
@@ -1216,10 +1278,7 @@ export default {
               .bind(userId, userId).first<{ record_id: string }>()
             : null;
           if (scheduledRole && !createdSchedule) return json({ error: "user_schedule_not_created" }, 500);
-          return json({ user: {
-            ...profile, id: userId, username: username || undefined, matricule: matricule || undefined,
-            email: email || undefined, fullName, role, accountStatus: "actif", isPrimaryAdmin: false,
-          } }, 201);
+          return json(responseBody, 201);
         }
       }
 
