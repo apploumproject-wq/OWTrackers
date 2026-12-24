@@ -473,6 +473,33 @@ async function main() {
   assert.equal(createdSchedule.employeeName, "Schedule Employee");
   assert.equal(createdSchedule.isCustom, true);
 
+  const updatedEmployee = await api("/api/users/update", "POST", {
+    userId: createdEmployeeId,
+    matricule: "SCHEDULE-EMP-001",
+    fullName: "Schedule Employee",
+    role: "employee",
+    accountStatus: "actif",
+    profile: { plannedStart: "09:00" },
+  }, cookie);
+  assert.equal(updatedEmployee.response.status, 200, JSON.stringify(updatedEmployee.data));
+  const updatedScheduleBootstrap = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  const updatedSchedule = updatedScheduleBootstrap.data.data.schedules.find((item: any) => item.userId === createdEmployeeId);
+  assert.equal(updatedSchedule.plannedStart, "09:00");
+
+  const promotedEmployee = await api("/api/users/update", "POST", {
+    userId: createdEmployeeId,
+    matricule: "SCHEDULE-EMP-001",
+    fullName: "Schedule Employee",
+    role: "manager",
+    accountStatus: "actif",
+  }, cookie);
+  assert.equal(promotedEmployee.response.status, 200, JSON.stringify(promotedEmployee.data));
+  const scheduleAfterPromotion = await api("/api/data/bootstrap", "GET", undefined, cookie);
+  assert.equal(
+    scheduleAfterPromotion.data.data.schedules.some((item: any) => item.userId === createdEmployeeId),
+    false,
+  );
+
   const invalidTeamEmployee = await api("/api/users", "POST", {
     operationId: "operation-invalid-team-employee-001",
     matricule: "SCHEDULE-EMP-002",
