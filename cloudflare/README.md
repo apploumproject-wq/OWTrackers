@@ -65,6 +65,10 @@ La création du compte et son entrée d'audit sont écrites ensemble dans D1. Le
 
 **Limite actuelle :** les opérations de suppression définitive ne sont volontairement pas exposées ; la modification, désactivation/réactivation, archivage et réinitialisation du mot de passe sont disponibles côté API, mais ne sont pas encore reliés à l'interface React. La gestion locale React n'est pas encore reliée à cette API. Ne pas considérer cette étape comme une bascule de production.
 
+La route `/api/migration/preview` est réservée à un administrateur connecté. Elle valide la structure du fichier sans écrire dans D1 et retourne une empreinte SHA-256. Le plan de rapprochement compare les identifiants source aux comptes déjà présents dans D1 : correspondance par identifiant unique, détection des collisions et signalement des nouveaux comptes. Le compte administrateur principal Cloudflare n'est jamais remplacé automatiquement ; sa correspondance exige une confirmation explicite. Les comptes existants conservent leurs identifiants et mots de passe Cloudflare ; les nouveaux comptes pourront conserver leur ancien hash local pour mise à niveau PBKDF2 à la première connexion, ou exiger une réinitialisation si le hash est absent/invalide. La réponse indique `readyForImport`, qui reste faux tant que des conflits ou la confirmation de l'administrateur principal subsistent.
+
+Ce plan reste un aperçu uniquement : aucune ligne utilisateur ou métier n'est créée, modifiée ou supprimée. L'import réel nécessitera encore un écran de confirmation, un mapping d'identifiants stable pour toutes les relations, un traitement par lots idempotent et une procédure de reprise testée.
+
 ## API de données — bootstrap en lecture seule
 
 Le Worker expose maintenant `GET /api/data/bootstrap` pour préparer la lecture centralisée depuis D1. Cette route :
@@ -78,7 +82,9 @@ Le Worker expose maintenant `GET /api/data/bootstrap` pour préparer la lecture 
 
 Les références communes (sociétés, tâches, temps de référence et critères) sont lisibles par les rôles concernés. Les données individuelles sont filtrées par propriétaire ; les projets par affectation ; les données qualité des superviseurs par projets accessibles. Les managers conservent le périmètre multi-équipes actuel. Les journaux historiques restent réservés à l'administrateur ; les compteurs journaliers du planning ne sont renvoyés qu'aux comptes disposant explicitement de l'accès planning. La configuration commune des pauses est partagée car les postes employés en ont besoin pour appliquer les durées autorisées. Les collections inconnues sont refusées par défaut.
 
-`src/services/cloudflareDataService.ts` fournit un client TypeScript read-only pour cette route. Il vérifie la forme de la réponse et traite explicitement les sessions expirées. Il reste non connecté à `App.tsx`.\n\nCette route est strictement en lecture seule. Elle ne réalise aucun import, ne modifie aucune donnée D1 et ne remplace pas encore les lectures/écritures localStorage du frontend. Les mutations métier, la validation d'intégrité complète et les tests d'intégration Worker/D1 restent à faire avant toute connexion des écrans React.
+`src/services/cloudflareDataService.ts` fournit un client TypeScript read-only pour cette route. Il vérifie la forme de la réponse et traite explicitement les sessions expirées. Il reste non connecté à `App.tsx`.
+
+Cette route est strictement en lecture seule. Elle ne réalise aucun import, ne modifie aucune donnée D1 et ne remplace pas encore les lectures/écritures localStorage du frontend. Les mutations métier, la validation d'intégrité complète et les tests d'intégration Worker/D1 restent à faire avant toute connexion des écrans React.
 
 ## API de permissions (préparation)
 
