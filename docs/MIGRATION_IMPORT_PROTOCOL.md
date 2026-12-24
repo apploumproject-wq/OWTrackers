@@ -54,3 +54,16 @@ Le schéma ne stocke pas le contenu des lots. Les routes devront vérifier l'aut
 - Ne connecter l'authentification React ni les écritures métier qu'après ces validations.
 
 Aucun import réel, déploiement Cloudflare ou changement de données n'est effectué par cette préparation.
+
+## Politique de rollback vérifié
+
+Le rollback ne doit jamais être un `DELETE` global par collection ni une suppression fondée uniquement sur le nom du lot.
+
+- Le manifeste constitue la liste fermée des identifiants qui auraient pu être créés par ce lot ; les reçus indiquent quels chunks ont réellement été validés.
+- Avant toute suppression, le serveur doit vérifier chaque ligne candidate contre son état d'import initial : identifiant, propriétaire, horodatage d'import, auteur d'import et contenu métier attendu. Pour les comptes, vérifier également les champs d'identité, le rôle, le statut, le hash et le profil.
+- Si une ligne a été modifiée depuis l'import, si elle manque alors qu'un reçu la déclare importée, ou si un identifiant ne correspond pas au manifeste, le rollback entier doit être refusé et rester bloqué pour intervention. Il ne faut pas supprimer les autres lignes en mode partiel.
+- Les lignes préexistantes ne figurent jamais dans les lots créés et ne peuvent donc pas être candidates à la suppression. Les collisions d'insertion doivent échouer avant création du reçu.
+- Les routes d'écriture et d'administration qui pourraient modifier les lignes importées doivent être bloquées pendant les états `running` et `failed`. Le serveur doit refaire les contrôles juste avant le rollback et exécuter validation + suppression dans une transaction D1 atomique, avec un mécanisme qui fait échouer toute la transaction si une seule précondition n'est plus vraie.
+- Les reçus et l'état du lot ne sont supprimés ou marqués `rolled_back` qu'après confirmation atomique que toutes les lignes du lot ont été annulées. Un échec conserve le lot bloqué afin d'éviter de rendre visible un jeu de données partiel.
+
+Si D1 ne permet pas de garantir ces préconditions dans une seule transaction atomique, le rollback automatique doit rester désactivé : il vaut mieux conserver le système bloqué et demander une procédure de reprise contrôlée plutôt que risquer de supprimer une modification légitime.
