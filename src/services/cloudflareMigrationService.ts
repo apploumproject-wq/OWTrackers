@@ -8,6 +8,8 @@
  */
 
 import type { LocalMigrationBackupV1 } from "./localMigrationBackup";
+import { buildMigrationImportPlan, type MigrationImportChunk } from "../../cloudflare/worker/migration-import-plan";
+import { buildMigrationImportManifest, type MigrationImportManifest } from "../../cloudflare/worker/migration-import-manifest";
 
 export interface CloudflareMigrationPreview {
   previewOnly: true;
@@ -66,7 +68,207 @@ function isPreviewResponse(value: unknown): value is CloudflareMigrationPreview 
     Array.isArray(plan.items) && Array.isArray(plan.errors) && Array.isArray(plan.warnings);
 }
 
+
+export interface CloudflareMigrationBatch {
+  batchId: string;
+  status: "running" | "failed" | "completed" | "rolled_back";
+  resumed: boolean;
+  totalRecordCount?: number;
+  chunkCount?: number;
+}
+
+export interface CloudflareMigrationBatchState {
+  batchId: string;
+  status: string;
+  sourceDigest: string;
+  summary: Record<string, unknown>;
+  totalRecordCount: number;
+  importedRecordCount: number;
+  chunkCount: number;
+  importedChunkCount: number;
+  chunks: Array<{
+    chunkKey: string;
+    target: string;
+    collection: string;
+    chunkIndex: number;
+    recordCount: number;
+    status: "imported" | "pending" | "conflict";
+  }>;
+}
+
+export interface CloudflareMigrationProgress {
+  batchId: string;
+  importedChunkCount: number;
+  chunkCount: number;
+  importedRecordCount: number;
+  totalRecordCount: number;
+}
+
+function migrationErrorMessage(code: string): string {
+  if (code === "authentication_required") return "Session Cloudflare expirée. Veuillez vous reconnecter.";
+  if (code === "forbidden") return "Seul un administrateur peut effectuer cette opération.";
+  if (code === "migration_in_progress") return "Une migration est déjà en cours. Reprenez-la avant d'en démarrer une autre.";
+  if (code === "user_chunks_required_first") return "Les nouveaux comptes doivent être importés avant les données qui les utilisent.";
+  if (code === "chunk_does_not_match_manifest") return "Le lot envoyé ne correspond pas à la sauvegarde validée.";
+  if (code === "migration_chunks_incomplete") return "Certains lots n'ont pas encore été confirmés par le serveur.";
+  if (code === "rollback_precondition_failed") return "Le retour arrière a été refusé : des données ont changé depuis l'import. Aucune ligne n'a été supprimée.";
+  if (code === "source_digest_mismatch") return "Le fichier sélectionné n'est pas exactement celui qui a été prévisualisé.";
+  return code;
+}
+
+async function postMigrationJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  let payload: unknown;
+  try { payload = await response.json(); } catch { payload = null; }
+  if (!response.ok) {
+    const code = payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string"
+      ? (payload as { error: string }).error : "request_failed";
+    throw new CloudflareMigrationPreviewError(migrationErrorMessage(code), response.status, code);
+  }
+  return payload as T;
+}
+
+function buildConfirmedMapping(
+  backup: LocalMigrationBackupV1,
+  preview: CloudflareMigrationPreview,
+): { userMapping: Record<string, string>; newUserTargetIds: Set<string>; primaryAdminSourceId: string; primaryAdminTargetId: string } {
+  const accountsValue = backup.entries.owtrackers_accounts_v2;
+  const sourceAccounts = Array.isArray(accountsValue) ? accountsValue as Array<Record<string, unknown>> : [];
+  const primaryAccounts = sourceAccounts.filter((account) => account.isPrimaryAdmin === true);
+  if (primaryAccounts.length !== 1) throw new Error("La sauvegarde doit contenir exactement un administrateur principal.");
+  const primaryAdminTargetId = preview.accountReconciliation.primaryAdminTargetId;
+  if (!primaryAdminTargetId) throw new Error("Aucun administrateur principal Cloudflare n'a été identifié.");
+  if (preview.accountReconciliation.errors.length) {
+    throw new Error("La réconciliation des comptes contient des conflits qui doivent être corrigés avant l'import.");
+  }
+
+  const userMapping: Record<string, string> = {};
+  const newUserTargetIds = new Set<string>();
+  for (const item of preview.accountReconciliation.items) {
+    if (item.status === "conflict") throw new Error("Un compte source présente un conflit d'identité.");
+    if (item.status === "create_new") {
+      userMapping[item.sourceUserId] = item.sourceUserId;
+      newUserTargetIds.add(item.sourceUserId);
+    } else {
+      if (!item.targetUserId) throw new Error("Un compte n'a pas de destination confirmée.");
+      userMapping[item.sourceUserId] = item.targetUserId;
+    }
+  }
+  return {
+    userMapping,
+    newUserTargetIds,
+    primaryAdminSourceId: String(primaryAccounts[0].id ?? ""),
+    primaryAdminTargetId,
+  };
+}
+
 export const cloudflareMigrationService = {
+  async prepareBackup(
+    backup: LocalMigrationBackupV1,
+    preview: CloudflareMigrationPreview,
+  ): Promise<{ batch: CloudflareMigrationBatch; plan: ReturnType<typeof buildMigrationImportPlan>; manifest: MigrationImportManifest }> {
+    if (!preview.valid) throw new Error("La sauvegarde doit être valide avant la préparation.");
+    const mapping = buildConfirmedMapping(backup, preview);
+    const plan = buildMigrationImportPlan(backup.entries, mapping.userMapping, mapping.newUserTargetIds);
+    if (!plan.valid) {
+      throw new Error("Le plan d'import contient des erreurs : " + plan.issues.map((issue) => issue.code).join(", "));
+    }
+    const manifest = await buildMigrationImportManifest(plan, preview.digest);
+    const batch = await postMigrationJson<CloudflareMigrationBatch>("/api/migration/prepare", {
+      backup,
+      sourceDigest: preview.digest,
+      primaryAdminSourceId: mapping.primaryAdminSourceId,
+      primaryAdminTargetId: mapping.primaryAdminTargetId,
+      userMapping: mapping.userMapping,
+    });
+    if (!batch.batchId || !["running", "failed", "completed"].includes(batch.status)) {
+      throw new CloudflareMigrationPreviewError("La réponse de préparation Cloudflare est invalide.", 502, "invalid_migration_prepare_response");
+    }
+    return { batch, plan, manifest };
+  },
+
+  async getBatchState(batchId: string): Promise<CloudflareMigrationBatchState> {
+    const response = await fetch(`/api/migration/state?batchId=${encodeURIComponent(batchId)}`, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    let payload: unknown;
+    try { payload = await response.json(); } catch { payload = null; }
+    if (!response.ok) {
+      const code = payload && typeof payload === "object" && typeof (payload as { error?: unknown }).error === "string"
+        ? (payload as { error: string }).error : "request_failed";
+      throw new CloudflareMigrationPreviewError(migrationErrorMessage(code), response.status, code);
+    }
+    return payload as CloudflareMigrationBatchState;
+  },
+
+  async uploadChunk(batchId: string, chunk: MigrationImportChunk, contentDigest: string): Promise<{ status: string }> {
+    return postMigrationJson("/api/migration/chunk", { batchId, chunk, contentDigest });
+  },
+
+  async finalizeBatch(batchId: string): Promise<{ status: "completed"; alreadyCompleted: boolean }> {
+    return postMigrationJson("/api/migration/finalize", { batchId });
+  },
+
+  async rollbackBackup(
+    batchId: string,
+    backup: LocalMigrationBackupV1,
+    sourceDigest: string,
+  ): Promise<{ status: "rolled_back"; alreadyRolledBack: boolean }> {
+    return postMigrationJson("/api/migration/rollback", { batchId, backup, sourceDigest });
+  },
+
+  async importBackup(
+    backup: LocalMigrationBackupV1,
+    preview: CloudflareMigrationPreview,
+    onProgress?: (progress: CloudflareMigrationProgress) => void,
+  ): Promise<{ batchId: string; alreadyCompleted: boolean }> {
+    const { batch, plan, manifest } = await this.prepareBackup(backup, preview);
+    if (batch.status === "completed") return { batchId: batch.batchId, alreadyCompleted: true };
+    const state = await this.getBatchState(batch.batchId);
+    const stateByKey = new Map(state.chunks.map((chunk) => [chunk.chunkKey, chunk]));
+    let importedChunkCount = state.importedChunkCount;
+    let importedRecordCount = state.importedRecordCount;
+    onProgress?.({
+      batchId: batch.batchId,
+      importedChunkCount,
+      chunkCount: manifest.chunks.length,
+      importedRecordCount,
+      totalRecordCount: manifest.totalRecordCount,
+    });
+
+    for (const chunk of plan.chunks) {
+      const expected = manifest.chunks.find((item) => item.chunkKey === chunk.chunkKey);
+      const current = stateByKey.get(chunk.chunkKey);
+      if (!expected) throw new Error("Le manifeste local ne contient pas le lot " + chunk.chunkKey);
+      if (current?.status === "conflict") {
+        throw new CloudflareMigrationPreviewError("Un reçu de lot est en conflit. L'import est suspendu.", 409, "chunk_receipt_conflict");
+      }
+      if (current?.status === "imported") continue;
+      await this.uploadChunk(batch.batchId, chunk, expected.contentDigest);
+      importedChunkCount += 1;
+      importedRecordCount += chunk.records.length;
+      onProgress?.({
+        batchId: batch.batchId,
+        importedChunkCount,
+        chunkCount: manifest.chunks.length,
+        importedRecordCount,
+        totalRecordCount: manifest.totalRecordCount,
+      });
+    }
+
+    await this.finalizeBatch(batch.batchId);
+    return { batchId: batch.batchId, alreadyCompleted: false };
+  },
+
   async previewBackup(backup: LocalMigrationBackupV1): Promise<CloudflareMigrationPreview> {
     const response = await fetch("/api/migration/preview", {
       method: "POST",
