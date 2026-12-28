@@ -103,3 +103,40 @@ Les méthodes composées qui nécessitent une transaction serveur unique sont au
 - Ne jamais envoyer les valeurs par défaut créées par les getters comme des changements métier.
 - Ne jamais synchroniser les données de plusieurs collections par une série de requêtes indépendantes si elles représentent une seule action utilisateur.
 - Ne pas déployer, créer de ressources Cloudflare ou modifier les données distantes dans le cadre de cette phase GitHub.
+
+## Vérification du code — 28 décembre 2026
+
+Cette section remplace les statuts plus anciens du tableau ci-dessus lorsque ceux-ci se contredisent avec les routes effectivement présentes dans la branche.
+
+### Ce qui existe déjà côté Worker et transport
+
+| Domaine | Routes Worker présentes | Méthodes du transport client présentes | État |
+|---|---|---|---|
+| Authentification | `/auth/status`, `/auth/setup`, `/auth/login`, `/auth/me`, `/auth/logout` | `cloudflareAuthService` | Client utilisé uniquement dans les écrans de migration/configuration ; pas encore le login principal de l'application |
+| Chargement des données | `GET /data/bootstrap`, `GET /access/me` | `getBootstrap` | Lecture serveur disponible ; l'application principale lit encore localStorage |
+| Référentiels globaux | `POST /data/mutations` | `mutate` | CRUD global borné, validation, version attendue, audit et reçu idempotent ; pas encore appelé par les écrans métier |
+| Comptes | `POST /users`, `POST /users/update`, `POST /users/import` | `importUsers` seulement | Création/modification serveur disponibles ; wrappers client de création et mise à jour encore manquants |
+| Permissions superviseur | `GET/POST /access/supervisor-permissions` | aucun wrapper dédié | Route serveur présente ; transport client à compléter |
+| Accès planning | `GET /access/planning`, `POST /access/planning` et `POST /planning/access` | `setPlanningAccess` | Écriture disponible ; harmoniser la lecture et éviter les deux chemins d'écriture concurrents |
+| Horaires | `POST /schedules/save` et transaction compte | `saveEmployeeSchedule` | Écriture disponible |
+| Planning manuel | `POST /planning/manual-row`, `/planning/day-row/add`, `/planning/manual-row/delete` | trois méthodes dédiées | Écriture atomique des lignes et compteurs disponible |
+| Présence / traitement | `/shift/transition`, `/shift/start-treatment`, `/shift/start-pause`, `/shift/start-outing`, `/shift/update-active`, `/shift/complete` | méthodes de minuterie dédiées | Transitions, snapshots serveur, activité et métriques transactionnels disponibles |
+| Sorties, congés, qualité, corrections | routes de création et de décision dédiées | méthodes de création/décision correspondantes | Logique serveur disponible ; affichage et actions React encore locaux |
+| Migration de sauvegarde | `/migration/preview`, `prepare`, `state`, `chunk`, `finalize`, `rollback` | `cloudflareMigrationService` | Cycle d'import/reprise/retour arrière disponible ; reste à valider par les tests de bout en bout |
+
+### État réel du branchement React
+
+- `src/App.tsx` importe et utilise `storageService` directement pour l'authentification, l'état global, les lectures et les mutations.
+- `src/App.tsx` n'importe pas `cloudflareDataService` ; le transport métier Cloudflare n'est donc pas encore le dépôt actif de l'application.
+- `cloudflareAuthService` et `cloudflareMigrationService` sont des clients distincts ; leur présence ne signifie pas que le login ou les écrans métier ont basculé vers D1.
+- Le localStorage doit rester intact jusqu'à la comparaison des données, au branchement progressif et à la validation multi-comptes/multi-appareils.
+
+### Prochain ordre de travail
+
+1. Stabiliser la CI complète, y compris les tests SQLite du rollback et l'intégration D1 locale.
+2. Compléter les wrappers client manquants pour les comptes et les permissions superviseur ; ajouter l'idempotence à la route de permissions si elle doit être utilisée en production.
+3. Établir un adaptateur de dépôt avec un mode Cloudflare explicitement désactivé par défaut, sans modifier le comportement local actuel.
+4. Connecter d'abord la lecture bootstrap dans un parcours de test isolé, comparer les nombres et les identifiants par collection, puis brancher les mutations domaine par domaine.
+5. Garder le cutover, la création de ressources Cloudflare et le déploiement derrière une confirmation explicite.
+
+**Règle de sécurité :** aucun écran React ne doit afficher une mutation comme enregistrée tant que le Worker ne l'a pas confirmée. Aucun getter local qui initialise une valeur par défaut ne doit être interprété comme une modification métier à synchroniser.
