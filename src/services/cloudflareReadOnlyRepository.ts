@@ -1,10 +1,10 @@
 /**
- * Read-only repository boundary for the first Cloudflare cutover phase.
- *
- * It is deliberately opt-in and exposes no mutation methods. The application
- * continues using storageService until the normalized read model is verified.
+ * Opt-in Cloudflare read-only repository.
+ * It implements the same contract as the local repository, but remains
+ * disabled until the cutover is explicitly enabled and validated.
  */
 import type { CloudflareBootstrapResponse } from "./cloudflareDataService";
+import type { ReadRepository } from "./readRepository";
 
 export interface CloudflareBootstrapReader {
   getBootstrap(): Promise<CloudflareBootstrapResponse>;
@@ -22,12 +22,10 @@ export class CloudflareReadOnlyDisabledError extends Error {
 export function createCloudflareReadOnlyRepository(
   reader: CloudflareBootstrapReader,
   enabled = false,
-) {
+): ReadRepository<CloudflareBootstrapResponse> {
   return Object.freeze({
-    isEnabled(): boolean {
-      return enabled;
-    },
-
+    source: "cloudflare" as const,
+    isEnabled: () => enabled,
     async loadSnapshot(): Promise<CloudflareBootstrapResponse> {
       if (!enabled) throw new CloudflareReadOnlyDisabledError();
       return reader.getBootstrap();
