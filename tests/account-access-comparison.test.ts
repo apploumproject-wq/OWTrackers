@@ -31,7 +31,7 @@ function input(overrides: Record<string, unknown> = {}) {
     localSupervisorPermissions: ["manage:employees", "manage:quality"],
     cloudflareSupervisorPermissions: ["manage:quality", "manage:employees"],
     localPlanningAccessUserIds: ["local-admin"],
-    cloudflarePlanningAccessUserIds: ["cloud-admin"],
+    cloudflarePlanningAccessUserIds: [],
     ...overrides,
   };
 }
@@ -165,13 +165,19 @@ test("orphaned local planning access entries make reconciliation incomplete", ()
 
 test("supervisor permissions and planning access are compared independently", () => {
   const result = compareAccountsAndAccess(input({
+    localAccounts: [
+      base,
+      { ...base, id: "local-employee", username: "employee", role: "employee", isPrimaryAdmin: false },
+    ],
+    sourceToTargetUserIds: { "local-admin": "cloud-admin", "local-employee": "cloud-employee" },
+    localPlanningAccessUserIds: ["local-employee"],
     cloudflareSupervisorPermissions: ["manage:employees"],
     cloudflarePlanningAccessUserIds: [],
   }));
   assert.equal(result.supervisorPermissions.equal, false);
   assert.deepEqual(result.supervisorPermissions.missingInCloudflare, ["manage:quality"]);
   assert.equal(result.planningAccess.equal, false);
-  assert.deepEqual(result.planningAccess.missingInCloudflare, ["cloud-admin"]);
+  assert.deepEqual(result.planningAccess.missingInCloudflare, ["cloud-employee"]);
 });
 
 test("primary administrator invariant is enforced", () => {
