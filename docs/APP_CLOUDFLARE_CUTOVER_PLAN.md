@@ -69,8 +69,8 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 2. L'API de mutations atomiques gère create/update/delete avec version attendue, audit et reçu idempotent ; vérifier les opérations composées restantes.
 3. Les tables spécialisées users, supervisor_permissions et planning_access sont séparées de app_records ; les routes comptes et permissions utilisent des reçus idempotents.
 4. Les propriétaires, équipes, projets, permissions et relations sont validés côté Worker ; poursuivre les scénarios multi-rôles et multi-appareils.
-5. Le verrou de migration running/failed protège les routes et les écritures SQL ; conserver les tests de courses.
-6. Les réponses de conflit sont présentes ; le client doit encore les traiter de manière cohérente dans chaque écran.
+5. Le verrou de migration running/failed protège les routes et les écritures SQL. Après acquisition du verrou, un précontrôle vérifie les clés des nouveaux utilisateurs, des collections app_records, des permissions superviseur et des accès Planning. Si une clé existe déjà, ou si le contrôle échoue, le lot encore vierge est libéré en rolled_back avec audit ; aucun chunk n’est écrit. Le contrôle est répété sous verrou pour éviter une course.
+6. Les réponses de conflit sont présentes ; le service de migration traduit maintenant les conflits de précontrôle et les échecs de lecture en messages explicites. Le traitement cohérent des conflits reste à généraliser dans chaque écran métier.
 
 ## Parcours client à construire
 
