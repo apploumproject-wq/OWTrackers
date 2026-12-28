@@ -260,7 +260,7 @@ export async function rollbackMigrationBatch(
              AND app_records.updated_at = json_extract(e.value, '$.imported_at')
              AND app_records.updated_by = ?
          )`,
-    ).bind(batchId, appJson, actorId),
+    ).bind(batchId, appJson, importedById),
     db.prepare(
       `DELETE FROM planning_access
        WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status IN ('running', 'failed', 'completed'))
@@ -271,7 +271,7 @@ export async function rollbackMigrationBatch(
              AND planning_access.updated_at = json_extract(e.value, '$.imported_at')
              AND planning_access.updated_by = ?
          )`,
-    ).bind(batchId, planningJson, actorId),
+    ).bind(batchId, planningJson, importedById),
     db.prepare(
       `DELETE FROM supervisor_permissions
        WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status IN ('running', 'failed', 'completed'))
@@ -282,7 +282,7 @@ export async function rollbackMigrationBatch(
              AND supervisor_permissions.updated_at = json_extract(e.value, '$.imported_at')
              AND supervisor_permissions.updated_by = ?
          )`,
-    ).bind(batchId, permissionsJson, actorId),
+    ).bind(batchId, permissionsJson, importedById),
     db.prepare(
       `DELETE FROM users
        WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status IN ('running', 'failed', 'completed'))
