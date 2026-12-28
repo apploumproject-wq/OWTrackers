@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createLocalMigrationBackup,
   validateLocalMigrationBackup,
   type LocalMigrationBackupV1,
 } from "../src/services/localMigrationBackup";
@@ -76,4 +77,45 @@ test("rejects schedules without a userId or with duplicate user ownership", () =
   const duplicateReport = validateLocalMigrationBackup(duplicateOwner);
   assert.equal(duplicateReport.valid, false);
   assert.ok(duplicateReport.issues.some((issue) => issue.code === "DUPLICATE_SCHEDULE_USER"));
+});
+
+
+test("exports historical seeded defaults without writing to localStorage", () => {
+  const values: Record<string, string> = {
+    owtrackers_accounts_v2: JSON.stringify([{
+      id: "local-admin",
+      username: "admin",
+      fullName: "Primary Admin",
+      role: "admin",
+      isPrimaryAdmin: true,
+    }]),
+  };
+  const storage = {
+    get length() { return Object.keys(values).length; },
+    getItem(key: string) { return values[key] ?? null; },
+    key(index: number) { return Object.keys(values).sort()[index] ?? null; },
+  };
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { localStorage: storage, location: { origin: "https://legacy.example.test" } },
+  });
+  try {
+    const backup = createLocalMigrationBackup();
+    assert.equal((backup.entries.owtrackers_companies_v1 as unknown[]).length, 3);
+    assert.equal((backup.entries.owtrackers_tasks_v1 as unknown[]).length, 5);
+    assert.equal((backup.entries.owtrackers_ref_times_v1 as unknown[]).length, 15);
+    assert.equal((backup.entries.owtrackers_qc_criteria_v1 as unknown[]).length, 5);
+    assert.equal((backup.entries.owtrackers_form_templates_v1 as unknown[]).length, 4);
+    assert.deepEqual(backup.entries.owtrackers_admin_config_v1, {
+      lunchBreakMinutes: 60,
+      morningBreakMinutes: 20,
+      afternoonBreakMinutes: 20,
+      lateToleranceMinutes: 5,
+    });
+    assert.equal(storage.length, 1);
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
 });
