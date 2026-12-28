@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readLocalDataSnapshot, type LocalStorageReader } from "../src/services/localDataSnapshot";
+
+class MemoryStorage implements LocalStorageReader {
+  constructor(private readonly values: Record<string, string>) {}
+  get length(): number { return Object.keys(this.values).length; }
+  getItem(key: string): string | null { return this.values[key] ?? null; }
+  key(index: number): string | null { return Object.keys(this.values).sort()[index] ?? null; }
+}
+
+test("local snapshot reads known arrays without changing storage", () => {
+  const storage = new MemoryStorage({
+    owtrackers_companies_v1: JSON.stringify([{ id: "company-1", name: "A" }]),
+    owtrackers_schedules_v2: "[]",
+    owtrackers_company_task_map_v1: JSON.stringify({ "company-1": ["task-1"] }),
+  });
+  const snapshot = readLocalDataSnapshot(storage);
+  assert.deepEqual(snapshot.companies, [{ id: "company-1", name: "A" }]);
+  assert.deepEqual(snapshot.schedules, []);
+  assert.deepEqual(snapshot.company_task_map, [
+    { id: "company-1", companyId: "company-1", taskIds: ["task-1"] },
+  ]);
+  assert.equal(storage.length, 3);
+});
+
+test("missing or malformed local keys remain incomplete instead of becoming empty", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    owtrackers_companies_v1: "{bad-json",
+    owtrackers_tasks_v1: JSON.stringify({ not: "an array" }),
+  }));
+  assert.equal(snapshot.companies, undefined);
+  assert.equal(snapshot.tasks, undefined);
+  assert.equal(snapshot.projects, undefined);
+});
+
+test("per-user shift and activity keys are flattened with stable owner identity", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    "owtrackers_shift_v2_user-1": JSON.stringify({
+      userId: "user-1", serviceStatus: "present",
+    }),
+    "owtrackers_activities_v3_user-1": JSON.stringify([
+      { id: "activity-1", userId: "user-1" },
+    ]),
+  }));
+  assert.deepEqual(snapshot.shift_states, [
+    { id: "user-1", userId: "user-1", serviceStatus: "present" },
+  ]);
+  assert.deepEqual(snapshot.activities, [
+    { id: "activity-1", userId: "user-1" },
+  ]);
+});
+
+test("malformed per-user records invalidate the collection instead of hiding rows", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    "owtrackers_activities_v3_user-1": JSON.stringify([{ noStableId: true }]),
+  }));
+  assert.equal(snapshot.activities, undefined);
+});
+
+test("unsupported singleton and aggregate shapes are deliberately incomplete", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    owtrackers_admin_config_v1: JSON.stringify({ lunchBreakMinutes: 30 }),
+    owtrackers_planning_day_counts_v1: JSON.stringify({ "2026-12-28": 12 }),
+  }));
+  assert.equal(snapshot.admin_config, undefined);
+  assert.equal(snapshot.planning_day_counts, undefined);
+});
