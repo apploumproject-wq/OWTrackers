@@ -183,6 +183,10 @@ export function parseLocalMigrationBackup(raw: string): LocalMigrationBackupV1 {
   }
 
   const entries = candidate.entries as Record<string, unknown>;
+  const missingKeys = STATIC_DATA_KEYS.filter((key) => !Object.prototype.hasOwnProperty.call(entries, key));
+  if (missingKeys.length > 0) {
+    throw new Error(`Sauvegarde incomplète : rubriques manquantes (${missingKeys.join(", ")}).`);
+  }
   if (typeof candidate.createdAt !== "string" || Number.isNaN(Date.parse(candidate.createdAt))) {
     throw new Error("Date de création de la sauvegarde invalide.");
   }
