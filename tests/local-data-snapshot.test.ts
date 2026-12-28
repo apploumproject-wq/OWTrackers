@@ -19,7 +19,7 @@ test("local snapshot reads known arrays without changing storage", () => {
   assert.deepEqual(snapshot.companies, [{ id: "company-1", name: "A" }]);
   assert.deepEqual(snapshot.schedules, []);
   assert.deepEqual(snapshot.company_task_map, [
-    { id: "company-1", companyId: "company-1", taskIds: ["task-1"] },
+    { id: "company-1", taskIds: ["task-1"] },
   ]);
   assert.equal(storage.length, 3);
 });
