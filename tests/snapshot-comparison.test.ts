@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compareSnapshots } from "../src/services/snapshotComparison";
+import { compareLocalSnapshotToBootstrap, compareSnapshots } from "../src/services/snapshotComparison";
 
 test("matching IDs and records produce a matched result independent of object key order", () => {
   const result = compareSnapshots({
@@ -68,4 +68,25 @@ test("supports an explicit collection subset and deduplicates requested names", 
   });
   assert.equal(result.collections.length, 1);
   assert.equal(result.status, "matched");
+});
+
+test("compares local migration collections against bootstrap data only", () => {
+  const result = compareLocalSnapshotToBootstrap(
+    { companies: [{ id: "c1", name: "Alpha" }], tasks: [] },
+    {
+      schemaVersion: 1,
+      data: { companies: [{ name: "Alpha", id: "c1" }], tasks: [] },
+    },
+  );
+  assert.equal(result.status, "matched");
+  assert.equal(result.totals.matched, 2);
+  assert.equal(result.totals.incomplete, 18);
+});
+
+test("unsupported bootstrap schema is never reported as a successful comparison", () => {
+  const result = compareLocalSnapshotToBootstrap(
+    { companies: [] },
+    { schemaVersion: 2, data: { companies: [] } },
+  );
+  assert.equal(result.status, "incomplete");
 });
