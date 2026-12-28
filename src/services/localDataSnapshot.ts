@@ -86,7 +86,7 @@ function readPlanningDayCounts(storage: LocalStorageReader): unknown[] | undefin
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const entries = Object.entries(value as Record<string, unknown>);
   if (!entries.every(([dateYmd, count]) =>
-    /^\\d{4}-\\d{2}-\\d{2}$/.test(dateYmd) &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(dateYmd) &&
     Number.isSafeInteger(count) && Number(count) >= 0
   )) return undefined;
   return entries.map(([dateYmd, count]) => ({ id: dateYmd, count }));
