@@ -176,3 +176,15 @@ test("rejects unknown values in stored supervisor permissions", () => {
   assert.equal(plan.valid, false);
   assert.ok(plan.issues.some((issue) => issue.code === "INVALID_SUPERVISOR_PERMISSIONS"));
 });
+
+
+test("preserves disabled and archived account states for newly imported users", () => {
+  for (const accountStatus of ["desactive", "archive"] as const) {
+    const source = backup();
+    (source.owtrackers_accounts_v2[1] as any).accountStatus = accountStatus;
+    const plan = buildMigrationImportPlan(source, mapping, newUsers);
+    assert.equal(plan.valid, true, JSON.stringify(plan.issues));
+    const user = plan.chunks.find((chunk) => chunk.target === "users")?.records[0];
+    assert.equal(user?.payload.account_status, accountStatus);
+  }
+});
