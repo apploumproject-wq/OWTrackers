@@ -131,3 +131,18 @@ export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSna
   // record ID before they can be compared safely against D1.
   return snapshot;
 }
+
+/** Create the local side of the common read-only repository contract. */
+export function createLocalReadOnlyRepository(
+  storage: LocalStorageReader,
+  enabled = true,
+): import("./readRepository").ReadRepository<LocalDataSnapshot> {
+  return Object.freeze({
+    source: "local" as const,
+    isEnabled: () => enabled,
+    async loadSnapshot(): Promise<LocalDataSnapshot> {
+      if (!enabled) throw new Error("Lecture locale désactivée.");
+      return readLocalDataSnapshot(storage);
+    },
+  });
+}
