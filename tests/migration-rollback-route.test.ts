@@ -48,7 +48,7 @@ const backup = {
       { id: "local-admin", username: "oldadmin", email: "oldadmin@example.test", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
     ],
   },
-  summary: { keyCount: 21, recordCount: 3, jsonBytes: 1000 },
+  summary: { keyCount: 21, recordCount: 2, jsonBytes: 1000 },
 };
 
 test("rollback rejects a backup whose digest differs from the stored migration before any deletion", async () => {
