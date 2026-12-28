@@ -64,7 +64,7 @@ test("rollback uses one atomic batch, exact row predicates and a duplicate-key a
 test("rollback refuses invalid timestamps, receipt digests and mismatched record counts", async () => {
   const fake = fakeDb();
   await assert.rejects(
-    rollbackMigrationBatch(fake.db, "batch-1", "admin-1", receipts, records, "later"),
+    rollbackMigrationBatch(fake.db, "batch-1", "importer-1", "rollback-admin", receipts, records, "later"),
     /INVALID_MIGRATION_ROLLBACK_REQUEST/,
   );
   await assert.rejects(
