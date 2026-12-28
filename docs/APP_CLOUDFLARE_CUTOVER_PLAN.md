@@ -168,7 +168,7 @@ Le module pur `src/services/accountAccessComparison.ts` ajoute une comparaison e
 
 Le comparateur est une fonction pure : aucune requête, écriture ou modification d'état n'est déclenchée. Il retourne des identifiants et des noms de champs en écart, jamais les valeurs de comptes. Tests dédiés dans `tests/account-access-comparison.test.ts`.
 
-**Limites d'intégration identifiées :** le client expose déjà la lecture des comptes et des permissions superviseur, mais ne possède pas encore de wrapper de lecture pour la liste complète des accès planning (`GET /api/access/planning`). Ce wrapper devra être ajouté avant une comparaison automatisée de bout en bout. Le comparateur reste donc indépendant et n'est pas raccordé à l'interface.
+**Limites d'intégration :** la réconciliation reste une fonction de diagnostic indépendante et n'est pas raccordée à l'interface. Aucune bascule de lecture/écriture de l'application n'est activée.
 
 
 ### Lecture des accès Planning — ajout du 28 décembre 2026
@@ -182,3 +182,6 @@ Le endpoint renvoie les comptes **actifs uniquement** avec leur indicateur d'acc
 - ne pas assimiler le booléen `canAccessPlanning` du bootstrap (accès de l'acteur connecté) à la liste globale des autorisations.
 
 Les tests du client couvrent la lecture, les options de requête, les réponses invalides et les identifiants dupliqués. Le test est déjà inclus dans le workflow CI existant.
+
+
+Le helper `extractEnabledNonAdminPlanningAccessIds()` transforme la réponse validée de `getPlanningAccess()` en liste d'identifiants autorisés exploitable par le comparateur. Il ignore les lignes admin, car le rôle admin donne accès au planning indépendamment de l'indicateur stocké, et ne retient que les utilisateurs non-admin dont `enabled === true`. Il signale les lignes invalides et les identifiants dupliqués au lieu de produire silencieusement une liste partielle. Tests dédiés ajoutés.
