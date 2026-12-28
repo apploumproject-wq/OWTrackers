@@ -169,3 +169,16 @@ Le module pur `src/services/accountAccessComparison.ts` ajoute une comparaison e
 Le comparateur est une fonction pure : aucune requête, écriture ou modification d'état n'est déclenchée. Il retourne des identifiants et des noms de champs en écart, jamais les valeurs de comptes. Tests dédiés dans `tests/account-access-comparison.test.ts`.
 
 **Limites d'intégration identifiées :** le client expose déjà la lecture des comptes et des permissions superviseur, mais ne possède pas encore de wrapper de lecture pour la liste complète des accès planning (`GET /api/access/planning`). Ce wrapper devra être ajouté avant une comparaison automatisée de bout en bout. Le comparateur reste donc indépendant et n'est pas raccordé à l'interface.
+
+
+### Lecture des accès Planning — ajout du 28 décembre 2026
+
+Le client `cloudflareDataService.getPlanningAccess()` lit maintenant `GET /api/access/planning` et valide strictement la réponse : identifiant unique, nom, rôle reconnu et booléen `enabled`. Une réponse malformée ou contenant des doublons est rejetée. Cette route est réservée à l'administrateur et ne modifie aucune donnée.
+
+Le endpoint renvoie les comptes **actifs uniquement** avec leur indicateur d'accès. Pour la comparaison, il faut donc :
+- remapper les identifiants locaux avec la table validée ;
+- comparer les utilisateurs non-admin actifs, en utilisant les identifiants dont `enabled === true` côté Cloudflare ;
+- traiter séparément les comptes désactivés/archivés dans la comparaison générale des comptes ;
+- ne pas assimiler le booléen `canAccessPlanning` du bootstrap (accès de l'acteur connecté) à la liste globale des autorisations.
+
+Les tests du client couvrent la lecture, les options de requête, les réponses invalides et les identifiants dupliqués. Le test est déjà inclus dans le workflow CI existant.
