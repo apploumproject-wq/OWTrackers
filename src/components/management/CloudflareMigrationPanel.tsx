@@ -506,7 +506,7 @@ export function CloudflareMigrationPanel() {
                       {reconciliation.accounts.supervisorPermissions.extraInCloudflare.map((id) => <div key={"extra-permission-" + id}>Permission superviseur supplémentaire dans Cloudflare : {id}</div>)}
                       {reconciliation.accounts.planningAccess.missingInCloudflare.map((id) => <div key={"missing-planning-" + id}>Accès Planning absent de Cloudflare : <span className="font-mono">{id}</span></div>)}
                       {reconciliation.accounts.planningAccess.extraInCloudflare.map((id) => <div key={"extra-planning-" + id}>Accès Planning supplémentaire dans Cloudflare : <span className="font-mono">{id}</span></div>)}
-                      {[...reconciliation.accounts.issues, ...reconciliation.accessIssues, ...reconciliation.planningIssues].slice(0, 20).map((issue, index) => <div key={"issue-" + index}>{issue.code}{issue.id ? " · " + issue.id : ""}{issue.field ? " · " + issue.field : ""}</div>)}
+                      {[...reconciliation.accounts.issues, ...reconciliation.accessIssues, ...reconciliation.planningIssues].slice(0, 20).map((issue, index) => <div key={"issue-" + index}>{issue.code}</div>)}
                     </div>
                   )}
                   <p className="text-[10px] text-slate-500 dark:text-[#C8C2D0]">Le rapport n'affiche que des identifiants et des noms de champs en écart, jamais les valeurs métier, les mots de passe, hashes ou jetons.</p>
