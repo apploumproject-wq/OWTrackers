@@ -1,3 +1,13 @@
+import {
+  INITIAL_ADMIN_CONFIG,
+  INITIAL_COMPANIES,
+  INITIAL_COMPANY_TASK_MAP,
+  INITIAL_FORM_TEMPLATES,
+  INITIAL_QUALITY_CRITERIA,
+  INITIAL_REFERENCE_TIMES,
+  INITIAL_TASKS,
+} from "../data/mockData";
+
 /**
  * Read-only normalization of the legacy localStorage layout.
  *
@@ -59,7 +69,7 @@ function readArray(storage: LocalStorageReader, key: string): unknown[] | undefi
 
 function readAdminConfig(storage: LocalStorageReader): unknown[] | undefined {
   const raw = storage.getItem(KEYS.adminConfig);
-  if (raw === null) return [];
+  if (raw === null) return [{ ...INITIAL_ADMIN_CONFIG, id: "__global__" }];
   const value = readJson(storage, KEYS.adminConfig);
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const config = value as Record<string, unknown>;
@@ -84,7 +94,7 @@ function readSchedules(storage: LocalStorageReader): unknown[] | undefined {
 
 function readCompanyTaskMap(storage: LocalStorageReader): unknown[] | undefined {
   const raw = storage.getItem(KEYS.companyTaskMap);
-  if (raw === null) return [];
+  if (raw === null) return Object.entries(INITIAL_COMPANY_TASK_MAP).map(([companyId, taskIds]) => ({ id: companyId, taskIds: [...taskIds] }));
   const value = readJson(storage, KEYS.companyTaskMap);
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const entries = Object.entries(value as Record<string, unknown>);
@@ -245,18 +255,18 @@ export function readLocalDataSnapshot(
     admin_config: readAdminConfig(storage),
     schedules: readSchedules(storage),
     outing_requests: readArray(storage, KEYS.outingRequests),
-    companies: readArray(storage, KEYS.companies),
-    tasks: readArray(storage, KEYS.tasks),
+    companies: storage.getItem(KEYS.companies) === null ? [...INITIAL_COMPANIES] : readArray(storage, KEYS.companies),
+    tasks: storage.getItem(KEYS.tasks) === null ? [...INITIAL_TASKS] : readArray(storage, KEYS.tasks),
     company_task_map: readCompanyTaskMap(storage),
     teams: readArray(storage, KEYS.teams),
-    reference_times: readArray(storage, KEYS.referenceTimes),
+    reference_times: storage.getItem(KEYS.referenceTimes) === null ? [...INITIAL_REFERENCE_TIMES] : readArray(storage, KEYS.referenceTimes),
     objectives: readArray(storage, KEYS.objectives),
-    quality_criteria: readArray(storage, KEYS.qualityCriteria),
+    quality_criteria: storage.getItem(KEYS.qualityCriteria) === null ? [...INITIAL_QUALITY_CRITERIA] : readArray(storage, KEYS.qualityCriteria),
     quality_records: readArray(storage, KEYS.qualityRecords),
     correction_requests: readArray(storage, KEYS.correctionRequests),
     legacy_audit_logs: readArray(storage, KEYS.auditLogs),
     projects: readArray(storage, KEYS.projects),
-    form_templates: readArray(storage, KEYS.formTemplates),
+    form_templates: storage.getItem(KEYS.formTemplates) === null ? [...INITIAL_FORM_TEMPLATES] : readArray(storage, KEYS.formTemplates),
     leaves: readArray(storage, KEYS.leaves),
     planning_manual_rows: readArray(storage, KEYS.planningManualRows),
     planning_day_counts: readPlanningDayCounts(storage),
