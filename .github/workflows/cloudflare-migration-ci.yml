@@ -46,5 +46,7 @@ jobs:
             exit 1
           fi
           npx tsx tests/migration_d1_integration.ts
+      - name: Type-check frontend
+        run: npm run lint
       - name: Build frontend for Cloudflare root path
         run: npm run build
