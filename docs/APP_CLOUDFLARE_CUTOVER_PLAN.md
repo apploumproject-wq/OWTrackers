@@ -102,3 +102,18 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 - Le compte Cloudflare utilisé est celui dédié à OWTrackers, distinct de TLMail.
 
 **Aucune bascule générale ne doit être activée tant que ces critères ne sont pas remplis.**
+
+
+## Comparaison locale / Cloudflare — 28 décembre 2026
+
+Le module pur `src/services/snapshotComparison.ts` compare deux instantanés déjà chargés, collection par collection. Il retourne uniquement des compteurs, des identifiants stables et des catégories d'écarts ; il ne retourne ni les objets métier ni leurs champs personnels.
+
+- Les lignes sont rapprochées par leur champ `id`.
+- Les lignes manquantes d'un côté, les contenus différents, les identifiants dupliqués et les lignes sans identifiant sont distingués.
+- Une collection absente d'un instantané est marquée `incomplete`, jamais assimilée à une collection vide.
+- Les clés d'objet sont triées avant comparaison afin de ne pas signaler un écart dû uniquement à l'ordre des propriétés.
+- Le comparateur n'effectue aucun accès réseau, aucune lecture/écriture localStorage et aucune mutation Cloudflare.
+
+**Limite volontaire avant intégration :** les deux instantanés doivent représenter le même compte et le même périmètre d'accès. Le bootstrap Cloudflare applique des filtres par rôle ; comparer directement un stockage local global à un bootstrap employé/superviseur créerait de faux écarts. Les collections agrégées sans champ `id` (notamment les compteurs journaliers) sont signalées comme non rapprochées tant qu'une clé métier stable n'est pas définie.
+
+Le comparateur est testé indépendamment. Il n'est pas encore branché à l'interface et ne déclenche aucune synchronisation.
