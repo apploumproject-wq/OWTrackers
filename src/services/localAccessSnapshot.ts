@@ -1,4 +1,4 @@
-import { BASE_ROLE_PERMISSIONS } from "../core/permissions";
+import { BASE_ROLE_PERMISSIONS, CONFIGURABLE_SUPERVISOR_PERMISSIONS } from "../core/permissions";
 import type { LocalStorageReader } from "./localDataSnapshot";
 
 /**
@@ -29,6 +29,23 @@ function readStringArray(storage: LocalStorageReader, key: string): string[] | u
 }
 
 /**
+ * Local legacy storage may contain the fixed supervisor role permissions as
+ * well as configurable options. The Worker endpoint exposes only configurable
+ * options, so project the local value to that same comparable set.
+ */
+function normalizeSupervisorPermissions(value: string[] | undefined): string[] | undefined {
+  if (!value) return undefined;
+  const configurable = new Set<string>(CONFIGURABLE_SUPERVISOR_PERMISSIONS);
+  const inherited = new Set<string>(
+    BASE_ROLE_PERMISSIONS.supervisor.filter((permission) => !configurable.has(permission))
+  );
+  if (value.some((permission) => !configurable.has(permission) && !inherited.has(permission))) {
+    return undefined;
+  }
+  return value.filter((permission) => configurable.has(permission)).sort();
+}
+
+/**
  * Missing supervisor permissions use the same BASE_ROLE_PERMISSIONS.supervisor
  * fallback as storageService.getSupervisorPermissions(). Missing planning
  * access uses the getter's empty-list fallback. Present malformed keys remain
@@ -40,9 +57,11 @@ export function readLocalAccessSnapshot(
 ): LocalAccessSnapshot {
   const issues: Array<{ code: string }> = [];
   const rawSupervisor = storage.getItem(SUPERVISOR_PERMISSIONS_KEY);
-  const supervisorPermissions = rawSupervisor === null
-    ? [...BASE_ROLE_PERMISSIONS.supervisor]
-    : readStringArray(storage, SUPERVISOR_PERMISSIONS_KEY);
+  const supervisorPermissions = normalizeSupervisorPermissions(
+    rawSupervisor === null
+      ? [...BASE_ROLE_PERMISSIONS.supervisor]
+      : readStringArray(storage, SUPERVISOR_PERMISSIONS_KEY)
+  );
   const rawPlanning = storage.getItem(PLANNING_ACCESS_USERS_KEY);
   const localPlanningIds = rawPlanning === null
     ? []
