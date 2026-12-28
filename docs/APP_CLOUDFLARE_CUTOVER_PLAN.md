@@ -104,6 +104,15 @@ Le module `src/services/localDataSnapshot.ts` lit explicitement les clés localS
 
 Tests ajoutés dans `tests/local-data-snapshot.test.ts` et exécutés par la CI. Ce module n'est pas encore branché à l'interface et ne déclenche aucune requête Cloudflare.
 
+
+### Contrat commun de lecture (28 décembre 2026)
+
+Le contrat `src/services/readRepository.ts` définit maintenant une interface générique `ReadRepository<TSnapshot>` avec une origine (`local` ou `cloudflare`), un état d'activation et une méthode `loadSnapshot()`. Les deux adaptateurs l'implémentent :
+- `createLocalReadOnlyRepository` expose l'instantané local normalisé ;
+- `createCloudflareReadOnlyRepository` expose le bootstrap Cloudflare et reste désactivé par défaut.
+
+Les types d'instantané restent volontairement distincts : le contrat commun n'implique pas que les deux formats sont déjà équivalents. La normalisation métier partagée et le filtrage identique par périmètre utilisateur sont encore à réaliser avant toute substitution de source dans React. Aucun composant de l'application n'utilise encore ces adaptateurs.
+
 ## Critères avant cutover
 
 - Toutes les collections métier utilisées par l’interface ont un endpoint serveur et une règle d’autorisation testée.
