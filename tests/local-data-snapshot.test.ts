@@ -66,3 +66,21 @@ test("unsupported singleton and aggregate shapes are deliberately incomplete", (
   assert.equal(snapshot.admin_config, undefined);
   assert.equal(snapshot.planning_day_counts, undefined);
 });
+
+test("local repository implements the shared read-only contract", async () => {
+  const { createLocalReadOnlyRepository } = await import("../src/services/localDataSnapshot");
+  const storage = new MemoryStorage({
+    owtrackers_companies_v1: JSON.stringify([{ id: "company-2" }]),
+  });
+  const repository = createLocalReadOnlyRepository(storage);
+  assert.equal(repository.source, "local");
+  assert.equal(repository.isEnabled(), true);
+  assert.deepEqual((await repository.loadSnapshot()).companies, [{ id: "company-2" }]);
+});
+
+test("local repository can be disabled without reading storage", async () => {
+  const { createLocalReadOnlyRepository } = await import("../src/services/localDataSnapshot");
+  const repository = createLocalReadOnlyRepository(new MemoryStorage({}), false);
+  assert.equal(repository.isEnabled(), false);
+  await assert.rejects(repository.loadSnapshot(), /Lecture locale désactivée/);
+});
