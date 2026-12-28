@@ -49,6 +49,14 @@ test("unknown stored supervisor permissions make the access snapshot incomplete"
   assert.ok(result.issues.some((issue) => issue.code === "LOCAL_SUPERVISOR_PERMISSIONS_INCOMPLETE"));
 });
 
+test("an explicitly stored empty supervisor permission list stays empty", () => {
+  const result = readLocalAccessSnapshot(new MemoryStorage({
+    owtrackers_supervisor_perms_v1: "[]",
+  }));
+  assert.deepEqual(result.supervisorPermissions, []);
+  assert.deepEqual(result.issues, []);
+});
+
 test("stored access values are read independently and planning IDs are remapped", () => {
   const storage = new MemoryStorage({
     owtrackers_supervisor_perms_v1: JSON.stringify(["manage:quality", "manage:schedules"]),
