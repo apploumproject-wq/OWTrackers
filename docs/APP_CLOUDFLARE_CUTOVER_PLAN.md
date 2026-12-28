@@ -4,7 +4,7 @@
 
 - Le Worker et les migrations D1 disposent de l’authentification/session, de l’administration des comptes, du bootstrap en lecture seule et du protocole d’import/reprise/finalisation/rollback.
 - Le panneau CloudflareMigrationPanel est intégré aux paramètres administrateur, mais il sert uniquement à préparer et exécuter l’import. Il ne remplace pas la connexion principale de l’application.
-- App.tsx et storageService.ts utilisent encore localStorage comme source active. cloudflareDataService.ts est un client de lecture seule non raccordé au parcours principal.
+- App.tsx et storageService.ts utilisent encore localStorage comme source active. cloudflareDataService.ts expose désormais le bootstrap, les mutations globales, les comptes, les permissions superviseur, les minuteries et les flux métier dédiés, mais il n'est pas encore raccordé au parcours principal.
 - Les tests CI exécutent maintenant un parcours complet sur D1 local via Wrangler. Aucun Worker, D1 distant, Pages ou secret de production n’a été provisionné.
 
 ## Inventaire détaillé des mutations
@@ -63,14 +63,14 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 - Les événements d’audit de sécurité doivent être générés par le Worker. Le client ne doit pas pouvoir fabriquer ou modifier la table audit_logs.
 - Les mises à jour doivent utiliser une version/updated_at attendue afin de détecter les modifications concurrentes plutôt que d’écraser silencieusement les données d’un autre appareil.
 
-## API d’écriture à construire
+## API d’écriture déjà présente — contrôles restants
 
-1. Définir une allowlist serveur des collections modifiables et des champs acceptés par collection.
-2. Définir une API de mutations atomiques permettant plusieurs opérations liées dans une seule transaction D1 : insert, update avec version attendue et delete avec version attendue.
-3. Séparer les tables spécialisées users, supervisor_permissions et planning_access des collections app_records.
-4. Vérifier les propriétaires, équipes, projets, permissions et relations depuis D1 ; ignorer les revendications de rôle ou de périmètre envoyées par le navigateur.
-5. Refuser toute mutation pendant une migration running/failed, y compris au niveau SQL pour protéger les courses entre requêtes.
-6. Ajouter les réponses de conflit explicites afin que l’interface puisse recharger les données et demander une résolution plutôt que perdre une mise à jour.
+1. L'allowlist des collections globales et les validateurs de champs sont en place ; poursuivre les tests de couverture métier sur les champs optionnels et les références croisées.
+2. L'API de mutations atomiques gère create/update/delete avec version attendue, audit et reçu idempotent ; vérifier les opérations composées restantes.
+3. Les tables spécialisées users, supervisor_permissions et planning_access sont séparées de app_records ; les routes comptes et permissions utilisent des reçus idempotents.
+4. Les propriétaires, équipes, projets, permissions et relations sont validés côté Worker ; poursuivre les scénarios multi-rôles et multi-appareils.
+5. Le verrou de migration running/failed protège les routes et les écritures SQL ; conserver les tests de courses.
+6. Les réponses de conflit sont présentes ; le client doit encore les traiter de manière cohérente dans chaque écran.
 
 ## Parcours client à construire
 
@@ -83,11 +83,11 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 
 ## Ordre de réalisation
 
-- Phase A : documenter les mutations actuelles de storageService et leur propriétaire/permission.
-- Phase B : implémenter et tester les mutations serveur pour les référentiels globaux et l’administration.
+- Phase A : inventaire des mutations de storageService réalisé et maintenu dans STORAGE_MUTATION_INVENTORY.md.
+- Phase B : mutations serveur pour référentiels globaux et administration implémentées ; compléter les tests et wrappers manquants au fur et à mesure.
 - Phase C : les routes du cycle timer sont validées (`/api/shift/transition`, `/start-treatment`, `/start-pause`, `/start-outing`, `/update-active`, `/complete`) ainsi que les demandes de sortie, demandes de correction et revues qualité. Restent le branchement de l'interface, les autres flux employés et les scénarios métier périphériques.
 - Phase D : les routes de gestion des congés, sorties, qualité, corrections, horaires (`/api/schedules/save`) et planning (`/api/planning/*`) existent avec contrôles de droits, périmètres, audit et reçus idempotents. Restent le branchement des écrans, la validation multi-utilisateur approfondie et les opérations de gestion non couvertes par le CRUD générique.
-- Phase E : raccorder progressivement App.tsx au dépôt distant, d’abord en lecture seule puis en écriture contrôlée.
+- Phase E : prochaine phase majeure — créer l'adaptateur de dépôt, raccorder progressivement App.tsx au dépôt distant, d’abord en lecture seule puis en écriture contrôlée.
 - Phase F : tests multi-comptes/multi-appareils sur D1 de staging dans le compte Cloudflare distinct d’OWTrackers.
 - Phase G : bascule production seulement après validation et confirmation explicite. Ne pas réutiliser le compte Cloudflare de TLMail.
 
