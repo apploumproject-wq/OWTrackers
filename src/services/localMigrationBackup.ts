@@ -449,7 +449,7 @@ export function validateLocalMigrationBackup(
     }
   }
 
-  const recordCount = Object.values(entries).reduce<number>((total, value) => total + countRecords(value), 0);
+  const recordCount = Object.entries(entries).reduce<number>((total, [key, value]) => total + countRecords(key, value), 0);
   return {
     valid: !issues.some((issue) => issue.severity === "error"),
     keyCount: Object.keys(entries).length,
