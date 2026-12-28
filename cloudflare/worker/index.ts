@@ -267,6 +267,12 @@ function validateMigrationEnvelope(value: unknown): { keyCount: number; recordCo
       !Number.isSafeInteger(summary.recordCount) || summary.recordCount < 0 ||
       typeof summary.jsonBytes !== "number" || !Number.isSafeInteger(summary.jsonBytes) || summary.jsonBytes < 0) return null;
   const errors: string[] = [];
+  // Version 1 exports every static data key, using explicit defaults for
+  // absent localStorage values. Missing a key therefore means the backup is
+  // incomplete, not an empty collection.
+  for (const key of MIGRATION_STATIC_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(entries, key)) errors.push("MISSING_STATIC_KEY:" + key);
+  }
   const arrays = [
     "owtrackers_schedules_v2", "owtrackers_outing_requests_v2", "owtrackers_companies_v1",
     "owtrackers_tasks_v1", "owtrackers_accounts_v2", "owtrackers_teams_v2",
