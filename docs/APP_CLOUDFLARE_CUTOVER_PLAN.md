@@ -152,3 +152,20 @@ Le module pur `src/services/snapshotComparison.ts` compare deux instantanés dé
 **Limite volontaire avant intégration :** les deux instantanés doivent représenter le même compte et le même périmètre d'accès. Le bootstrap Cloudflare applique des filtres par rôle ; comparer directement un stockage local global à un bootstrap employé/superviseur créerait de faux écarts. Les collections agrégées sans champ `id` (notamment les compteurs journaliers) sont signalées comme non rapprochées tant qu'une clé métier stable n'est pas définie.
 
 Le comparateur est testé indépendamment. Il n'est pas encore branché à l'interface et ne déclenche aucune synchronisation.
+
+
+## Réconciliation des comptes et des accès — 28 décembre 2026
+
+Le module pur `src/services/accountAccessComparison.ts` ajoute une comparaison en lecture seule des comptes et des droits, distincte de la comparaison des vingt collections métier.
+
+- Les comptes locaux sont rapprochés des comptes Cloudflare avec la table explicite ancien ID → nouvel ID. Les identifiants ne sont jamais devinés.
+- Les champs comparés sont limités aux informations de compte et au profil métier : identifiant de connexion, matricule, e-mail, nom, rôle, statut, indicateur d'administrateur principal, équipe/superviseur, site, horaires, jours de repos, objectif quotidien et affectations de projets.
+- Les mots de passe, hashes, sessions, jetons et secrets sont exclus de la projection et des résultats. Le comparateur ne les lit pas et ne les retourne jamais.
+- Les comptes actifs, désactivés et archivés doivent être comparés depuis la liste complète `GET /api/users` (route client `cloudflareDataService.getUsers()`). Le bootstrap `users` n'est pas une source suffisante : il ne renvoie volontairement que les comptes actifs visibles dans le périmètre de l'acteur.
+- L'unicité de l'administrateur principal est contrôlée des deux côtés, ainsi que la correspondance de son identifiant.
+- Les permissions configurables des superviseurs sont comparées séparément des rôles. La comparaison tient compte du comportement de repli : lorsque la table Cloudflare est vide, l'API renvoie les permissions par défaut.
+- Les accès au planning sont comparés séparément, après remappage des identifiants des utilisateurs. Les listes doivent provenir des instantanés locaux et Cloudflare complets, pas du seul booléen `canAccessPlanning` du bootstrap, qui ne décrit que l'acteur connecté.
+
+Le comparateur est une fonction pure : aucune requête, écriture ou modification d'état n'est déclenchée. Il retourne des identifiants et des noms de champs en écart, jamais les valeurs de comptes. Tests dédiés dans `tests/account-access-comparison.test.ts`.
+
+**Limites d'intégration identifiées :** le client expose déjà la lecture des comptes et des permissions superviseur, mais ne possède pas encore de wrapper de lecture pour la liste complète des accès planning (`GET /api/access/planning`). Ce wrapper devra être ajouté avant une comparaison automatisée de bout en bout. Le comparateur reste donc indépendant et n'est pas raccordé à l'interface.
