@@ -60,15 +60,14 @@ function readAdminConfig(storage: LocalStorageReader): unknown[] | undefined {
 function readSchedules(storage: LocalStorageReader): unknown[] | undefined {
   const rows = readArray(storage, KEYS.schedules);
   if (!rows) return undefined;
-  return rows.map((value) => {
+  const normalized = rows.map((value) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const row = value as Record<string, unknown>;
     if (typeof row.userId !== "string" || !row.userId ||
         (row.id !== undefined && row.id !== row.userId)) return null;
     return { ...row, id: row.userId };
-  }).every((row) => row !== null)
-    ? rows.map((value) => ({ ...(value as Record<string, unknown>), id: (value as Record<string, unknown>).userId }))
-    : undefined;
+  });
+  return normalized.every((row) => row !== null) ? normalized : undefined;
 }
 
 function readCompanyTaskMap(storage: LocalStorageReader): unknown[] | undefined {
@@ -123,7 +122,7 @@ function readDynamicRows(
  * Produces the local side of a comparison without triggering storage getters.
  * Pass the browser's localStorage explicitly; tests can provide an in-memory
  * implementation. This reads the whole local dataset, so it is suitable only
- * when compared with an admin/manager bootstrap using the same account state.
+ * when compared with an admin bootstrap using the same account state.
  */
 export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSnapshot {
   const snapshot: LocalDataSnapshot = {
