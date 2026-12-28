@@ -113,3 +113,23 @@ test("local repository can be disabled without reading storage", async () => {
   assert.equal(repository.isEnabled(), false);
   await assert.rejects(repository.loadSnapshot(), /Lecture locale désactivée/);
 });
+
+test("migration-aware snapshot remaps user references without changing business IDs", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    owtrackers_schedules_v2: JSON.stringify([{ userId: "old-user", plannedStart: "08:00" }]),
+    owtrackers_companies_v1: JSON.stringify([{ id: "company-1", name: "Alpha" }]),
+    "owtrackers_shift_v2_old-user": JSON.stringify({ userId: "old-user", status: "present" }),
+    "owtrackers_activities_v3_old-user": JSON.stringify([{ id: "activity-1", userId: "old-user" }]),
+  }), { "old-user": "new-user" });
+  assert.deepEqual(snapshot.schedules, [{ userId: "new-user", plannedStart: "08:00", id: "new-user" }]);
+  assert.deepEqual(snapshot.shift_states, [{ userId: "new-user", status: "present", id: "new-user" }]);
+  assert.deepEqual(snapshot.activities, [{ id: "activity-1", userId: "new-user" }]);
+  assert.deepEqual(snapshot.companies, [{ id: "company-1", name: "Alpha" }]);
+});
+
+test("migration-aware snapshot marks user-owned collections incomplete when a mapping is missing", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    owtrackers_schedules_v2: JSON.stringify([{ userId: "unmapped-user" }]),
+  }), {});
+  assert.equal(snapshot.schedules, undefined);
+});
