@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareAccountsAndAccess } from "../src/services/accountAccessComparison";
+import { compareAccountsAndAccess, extractEnabledNonAdminPlanningAccessIds } from "../src/services/accountAccessComparison";
 
 const base = {
   id: "local-admin",
@@ -102,4 +102,29 @@ test("primary administrator invariant is enforced", () => {
   assert.equal(result.accounts.primaryAdmin.localCount, 0);
   assert.equal(result.accounts.primaryAdmin.mappingMatches, false);
   assert.ok(result.issues.some((issue) => issue.code === "LOCAL_PRIMARY_ADMIN_COUNT"));
+});
+
+
+test("planning access projection ignores admin row flags and disabled users", () => {
+  const result = extractEnabledNonAdminPlanningAccessIds([
+    { id: "admin-1", role: "admin", enabled: false },
+    { id: "employee-1", role: "employee", enabled: true },
+    { id: "supervisor-1", role: "supervisor", enabled: false },
+    { id: "manager-1", role: "manager", enabled: true },
+  ]);
+  assert.deepEqual(result.userIds, ["employee-1", "manager-1"]);
+  assert.deepEqual(result.issues, []);
+});
+
+test("planning access projection rejects malformed and duplicate rows", () => {
+  const result = extractEnabledNonAdminPlanningAccessIds([
+    { id: "employee-1", role: "employee", enabled: true },
+    { id: "employee-1", role: "employee", enabled: false },
+    { id: "broken", role: "unknown", enabled: true },
+  ]);
+  assert.deepEqual(result.userIds, ["employee-1"]);
+  assert.deepEqual(result.issues, [
+    { code: "DUPLICATE_PLANNING_ACCESS_USER", id: "employee-1" },
+    { code: "INVALID_PLANNING_ACCESS_USER" },
+  ]);
 });
