@@ -138,3 +138,41 @@ test("rejects schedule rows without a userId key even if they contain a legacy i
   assert.equal(plan.valid, false);
   assert.ok(plan.issues.some((issue) => issue.code === "SCHEDULE_USER_ID_REQUIRED"));
 });
+
+
+test("imports only configurable supervisor rights from the full legacy role baseline", () => {
+  const source = backup();
+  source.owtrackers_supervisor_perms_v1 = [
+    "view:own_profile",
+    "view:management_dashboard",
+    "manage:employees",
+    "manage:schedules",
+    "manage:leaves",
+    "view:projects",
+    "manage:quality",
+    "view:objectives_stats",
+    "approve:outings",
+  ];
+  const plan = buildMigrationImportPlan(source, mapping, newUsers);
+  assert.equal(plan.valid, true, JSON.stringify(plan.issues));
+  const permissions = plan.chunks.find((chunk) => chunk.target === "supervisor_permissions");
+  assert.equal(permissions?.records.length, 6);
+  const enabled = permissions?.records
+    .filter((record) => record.payload.enabled === 1)
+    .map((record) => record.recordId);
+  assert.deepEqual(enabled, [
+    "manage:employees",
+    "manage:schedules",
+    "manage:quality",
+    "view:objectives_stats",
+    "approve:outings",
+  ]);
+});
+
+test("rejects unknown values in stored supervisor permissions", () => {
+  const source = backup();
+  source.owtrackers_supervisor_perms_v1 = ["manage:unknown"] as any;
+  const plan = buildMigrationImportPlan(source, mapping, newUsers);
+  assert.equal(plan.valid, false);
+  assert.ok(plan.issues.some((issue) => issue.code === "INVALID_SUPERVISOR_PERMISSIONS"));
+});
