@@ -109,7 +109,22 @@ export function compareAccountsAndAccess(input: AccountComparisonInput): Account
       issues.push({ code: "DUPLICATE_MAPPED_LOCAL_ACCOUNT", id: targetId });
       continue;
     }
-    localByTargetId.set(targetId, account);
+
+    const normalizedAccount: JsonObject = { ...account };
+    const supervisorId = account.supervisorId;
+    if (supervisorId !== undefined && supervisorId !== null && supervisorId !== "") {
+      if (typeof supervisorId !== "string" || !supervisorId.trim()) {
+        issues.push({ code: "ACCOUNT_SUPERVISOR_ID_INVALID", id: account.id, field: "supervisorId" });
+      } else {
+        const mappedSupervisorId = input.sourceToTargetUserIds[supervisorId];
+        if (!mappedSupervisorId) {
+          issues.push({ code: "ACCOUNT_SUPERVISOR_ID_UNMAPPED", id: account.id, field: "supervisorId" });
+        } else {
+          normalizedAccount.supervisorId = mappedSupervisorId;
+        }
+      }
+    }
+    localByTargetId.set(targetId, normalizedAccount);
   }
 
   for (const account of input.cloudflareAccounts) {
