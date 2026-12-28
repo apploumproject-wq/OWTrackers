@@ -24,7 +24,7 @@ test("local snapshot reads known arrays without changing storage", () => {
   assert.equal(storage.length, 3);
 });
 
-test("missing or malformed local keys remain incomplete instead of becoming empty", () => {
+test("malformed local keys remain incomplete instead of becoming empty", () => {
   const snapshot = readLocalDataSnapshot(new MemoryStorage({
     owtrackers_companies_v1: "{bad-json",
     owtrackers_tasks_v1: JSON.stringify({ not: "an array" }),
@@ -32,6 +32,17 @@ test("missing or malformed local keys remain incomplete instead of becoming empt
   assert.equal(snapshot.companies, undefined);
   assert.equal(snapshot.tasks, undefined);
   assert.equal(snapshot.projects, undefined);
+});
+
+test("absent legacy keys match the import planner behavior and represent empty collections", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({}));
+  assert.deepEqual(snapshot.companies, []);
+  assert.deepEqual(snapshot.schedules, []);
+  assert.deepEqual(snapshot.admin_config, []);
+  assert.deepEqual(snapshot.company_task_map, []);
+  assert.deepEqual(snapshot.planning_day_counts, []);
+  assert.deepEqual(snapshot.shift_states, []);
+  assert.deepEqual(snapshot.activities, []);
 });
 
 test("per-user shift and activity keys are flattened with stable owner identity", () => {
@@ -51,11 +62,15 @@ test("per-user shift and activity keys are flattened with stable owner identity"
   ]);
 });
 
-test("malformed per-user records invalidate the collection instead of hiding rows", () => {
+test("malformed per-user records and owner mismatches invalidate the collection instead of hiding rows", () => {
   const snapshot = readLocalDataSnapshot(new MemoryStorage({
     "owtrackers_activities_v3_user-1": JSON.stringify([{ noStableId: true }]),
   }));
   assert.equal(snapshot.activities, undefined);
+  const wrongOwner = readLocalDataSnapshot(new MemoryStorage({
+    "owtrackers_activities_v3_user-1": JSON.stringify([{ id: "activity-1", userId: "user-2" }]),
+  }));
+  assert.equal(wrongOwner.activities, undefined);
 });
 
 test("singleton, schedules and planning aggregate use Cloudflare canonical IDs", () => {
