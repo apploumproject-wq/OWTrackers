@@ -6,6 +6,30 @@ import { buildMigrationImportManifest } from "../cloudflare/worker/migration-imp
 import { buildMigrationImportPlan } from "../cloudflare/worker/migration-import-plan";
 
 const token = "B".repeat(43);
+const emptyStaticEntries = {
+  owtrackers_admin_config_v1: { lunchBreakMinutes: 60 },
+  owtrackers_schedules_v2: [],
+  owtrackers_outing_requests_v2: [],
+  owtrackers_companies_v1: [],
+  owtrackers_tasks_v1: [],
+  owtrackers_company_task_map_v1: {},
+  owtrackers_accounts_v2: [],
+  owtrackers_teams_v2: [],
+  owtrackers_supervisor_perms_v1: [],
+  owtrackers_ref_times_v1: [],
+  owtrackers_objectives_v2: [],
+  owtrackers_qc_criteria_v1: [],
+  owtrackers_qc_records_v2: [],
+  owtrackers_correction_requests_v2: [],
+  owtrackers_audit_logs_v2: [],
+  owtrackers_projects_v1: [],
+  owtrackers_form_templates_v1: [],
+  owtrackers_leaves_v1: [],
+  owtrackers_planning_manual_rows_v1: [],
+  owtrackers_planning_day_counts_v1: {},
+  owtrackers_planning_access_users_v1: [],
+};
+
 const actor = {
   id: "cloud-admin", username: "cloudadmin", username_normalized: "cloudadmin",
   matricule: null, matricule_normalized: null, email: "admin@example.test",
@@ -19,11 +43,12 @@ const backup = {
   createdAt: "2026-12-24T10:00:00.000Z",
   sourceOrigin: "https://old-owtrackers.example",
   entries: {
+    ...emptyStaticEntries,
     owtrackers_accounts_v2: [
       { id: "local-admin", username: "oldadmin", email: "oldadmin@example.test", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
     ],
   },
-  summary: { keyCount: 1, recordCount: 1, jsonBytes: 1000 },
+  summary: { keyCount: 21, recordCount: 3, jsonBytes: 1000 },
 };
 
 test("rollback rejects a backup whose digest differs from the stored migration before any deletion", async () => {
@@ -81,12 +106,13 @@ test("rollback route verifies the same backup and executes one atomic rollback b
     createdAt: "2026-12-24T10:00:00.000Z",
     sourceOrigin: "https://old-owtrackers.example",
     entries: {
+      ...emptyStaticEntries,
       owtrackers_accounts_v2: [
         { id: "local-admin", username: "oldadmin", email: "oldadmin@example.test", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
       ],
       owtrackers_companies_v1: [{ id: "company-1", name: "Company" }],
     },
-    summary: { keyCount: 2, recordCount: 2, jsonBytes: 1000 },
+    summary: { keyCount: 21, recordCount: 3, jsonBytes: 1000 },
   };
   const digest = createHash("sha256").update(JSON.stringify(validBackup)).digest("hex");
   const mapping = { "local-admin": "cloud-admin" };
