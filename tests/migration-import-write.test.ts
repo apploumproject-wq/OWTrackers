@@ -277,3 +277,24 @@ test("rejects schedule rows whose record key and owner do not match userId", () 
     /INVALID_APP_RECORD_ID/,
   );
 });
+
+
+test("writer preserves disabled and archived statuses instead of activating imported accounts", () => {
+  for (const accountStatus of ["desactive", "archive"]) {
+    const { db, captured } = fakeDb();
+    const chunk: MigrationImportChunk = {
+      chunkKey: "users:users:0", target: "users", collection: "users", chunkIndex: 0,
+      records: [{
+        recordId: "employee-1", ownerUserId: null,
+        payload: {
+          id: "employee-1", username: "employee", username_normalized: "employee",
+          matricule: null, matricule_normalized: null, email: null, email_normalized: null,
+          full_name: "Employee", role: "employee", account_status: accountStatus,
+          is_primary_admin: 0, password_hash: validLegacyHash, profile_json: "{}",
+        },
+      }],
+    };
+    buildImportChunkStatements(db, "batch-1", chunk, digest, "admin-1", "2026-01-01T00:00:00.000Z");
+    assert.equal(captured[0].values[9], accountStatus);
+  }
+});
