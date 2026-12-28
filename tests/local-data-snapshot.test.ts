@@ -58,12 +58,26 @@ test("malformed per-user records invalidate the collection instead of hiding row
   assert.equal(snapshot.activities, undefined);
 });
 
-test("unsupported singleton and aggregate shapes are deliberately incomplete", () => {
+test("singleton, schedules and planning aggregate use Cloudflare canonical IDs", () => {
   const snapshot = readLocalDataSnapshot(new MemoryStorage({
     owtrackers_admin_config_v1: JSON.stringify({ lunchBreakMinutes: 30 }),
     owtrackers_planning_day_counts_v1: JSON.stringify({ "2026-12-28": 12 }),
   }));
-  assert.equal(snapshot.admin_config, undefined);
+  assert.deepEqual(snapshot.admin_config, [{ lunchBreakMinutes: 30, id: "__global__" }]);
+  assert.deepEqual(snapshot.planning_day_counts, [{ id: "2026-12-28", count: 12 }]);
+});
+
+test("schedule rows use userId as the stable record ID", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    owtrackers_schedules_v2: JSON.stringify([{ userId: "user-7", plannedStart: "08:00" }]),
+  }));
+  assert.deepEqual(snapshot.schedules, [{ userId: "user-7", plannedStart: "08:00", id: "user-7" }]);
+});
+
+test("invalid planning aggregate values remain incomplete", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    owtrackers_planning_day_counts_v1: JSON.stringify({ "2026-12-28": -1 }),
+  }));
   assert.equal(snapshot.planning_day_counts, undefined);
 });
 
