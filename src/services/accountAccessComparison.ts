@@ -90,6 +90,7 @@ function validStringList(value: readonly string[]): boolean {
 export function compareAccountsAndAccess(input: AccountComparisonInput): AccountAccessComparison {
   const issues: ReconciliationIssue[] = [];
   const localByTargetId = new Map<string, JsonObject>();
+  const localAccountBySourceId = new Map<string, JsonObject>();
   const cloudById = new Map<string, JsonObject>();
   let localPrimaryAdminCount = 0;
   let cloudPrimaryAdminCount = 0;
@@ -99,6 +100,11 @@ export function compareAccountsAndAccess(input: AccountComparisonInput): Account
       issues.push({ code: "INVALID_LOCAL_ACCOUNT" });
       continue;
     }
+    if (localAccountBySourceId.has(account.id)) {
+      issues.push({ code: "DUPLICATE_LOCAL_ACCOUNT", id: account.id });
+      continue;
+    }
+    localAccountBySourceId.set(account.id, account);
     if (account.isPrimaryAdmin === true) localPrimaryAdminCount += 1;
     const targetId = input.sourceToTargetUserIds[account.id];
     if (!targetId) {
@@ -176,9 +182,25 @@ export function compareAccountsAndAccess(input: AccountComparisonInput): Account
   }
 
   const permissionDiff = setDifference(input.localSupervisorPermissions, input.cloudflareSupervisorPermissions);
-  const localPlanningMapped = input.localPlanningAccessUserIds.map((id) => input.sourceToTargetUserIds[id] ?? "");
-  if (localPlanningMapped.some((id) => !id)) issues.push({ code: "PLANNING_ACCESS_USER_UNMAPPED" });
-  const planningDiff = setDifference(localPlanningMapped.filter(Boolean), input.cloudflarePlanningAccessUserIds);
+  const localPlanningMapped: string[] = [];
+  for (const localUserId of input.localPlanningAccessUserIds) {
+    const account = localAccountBySourceId.get(localUserId);
+    if (!account) {
+      issues.push({ code: "PLANNING_ACCESS_ACCOUNT_MISSING", id: localUserId });
+      continue;
+    }
+    // The Worker lists active users only and administrators have Planning
+    // access by role, so stale local entries for inactive users/admins are
+    // not part of the comparable explicit-access set.
+    if (account.accountStatus !== "actif" || account.role === "admin") continue;
+    const targetId = input.sourceToTargetUserIds[localUserId];
+    if (!targetId) {
+      issues.push({ code: "PLANNING_ACCESS_USER_UNMAPPED", id: localUserId });
+      continue;
+    }
+    localPlanningMapped.push(targetId);
+  }
+  const planningDiff = setDifference(localPlanningMapped, input.cloudflarePlanningAccessUserIds);
 
   missingInCloudflare.sort();
   extraInCloudflare.sort();
