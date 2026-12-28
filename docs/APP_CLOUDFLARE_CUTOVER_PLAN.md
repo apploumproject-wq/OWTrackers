@@ -76,7 +76,7 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 
 1. Ajouter un dépôt de données distant derrière une interface commune, sans modifier tout de suite le comportement local.
 2. Ajouter une connexion Cloudflare principale avec cookie HttpOnly et bootstrap distant ; le panneau de migration conserve sa session distincte jusqu’au cutover.
-3. Charger le bootstrap et comparer les données distantes avec les données locales en mode lecture seule.
+3. Le premier adaptateur Cloudflare en lecture seule existe, désactivé par défaut et sans méthode d’écriture ; compléter l’interface commune du dépôt puis charger le bootstrap et comparer les données distantes avec les données locales.
 4. Migrer progressivement les actions de storageService vers le dépôt distant et traiter les erreurs réseau/conflits explicitement.
 5. Ajouter une file hors ligne uniquement après définition claire des règles de reprise et d’idempotence ; ne pas déclarer une mutation réussie avant confirmation serveur.
 6. Garder une possibilité de retour au mode local pendant la période de validation, sans écraser ni supprimer la sauvegarde source.
@@ -87,7 +87,7 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 - Phase B : mutations serveur pour référentiels globaux et administration implémentées ; compléter les tests et wrappers manquants au fur et à mesure.
 - Phase C : les routes du cycle timer sont validées (`/api/shift/transition`, `/start-treatment`, `/start-pause`, `/start-outing`, `/update-active`, `/complete`) ainsi que les demandes de sortie, demandes de correction et revues qualité. Restent le branchement de l'interface, les autres flux employés et les scénarios métier périphériques.
 - Phase D : les routes de gestion des congés, sorties, qualité, corrections, horaires (`/api/schedules/save`) et planning (`/api/planning/*`) existent avec contrôles de droits, périmètres, audit et reçus idempotents. Restent le branchement des écrans, la validation multi-utilisateur approfondie et les opérations de gestion non couvertes par le CRUD générique.
-- Phase E : prochaine phase majeure — créer l'adaptateur de dépôt, raccorder progressivement App.tsx au dépôt distant, d’abord en lecture seule puis en écriture contrôlée.
+- Phase E : frontière technique Cloudflare en lecture seule créée et testée, mais non raccordée à App.tsx ; prochaine étape — définir l’interface commune avec le dépôt local, ajouter la comparaison normalisée des collections, puis raccorder progressivement les lectures avant toute écriture.
 - Phase F : tests multi-comptes/multi-appareils sur D1 de staging dans le compte Cloudflare distinct d’OWTrackers.
 - Phase G : bascule production seulement après validation et confirmation explicite. Ne pas réutiliser le compte Cloudflare de TLMail.
 
