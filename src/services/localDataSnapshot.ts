@@ -136,10 +136,6 @@ function remapSnapshotUserReferences(
 ): LocalDataSnapshot {
   const required = (value: unknown): string | null =>
     typeof value === "string" && userIds[value] ? userIds[value] : null;
-  const optional = (value: unknown): unknown => {
-    if (value === undefined || value === null || value === "") return value;
-    return required(value);
-  };
   const mapRows = (
     collection: string,
     transform: (row: Record<string, unknown>) => Record<string, unknown> | null,
@@ -178,8 +174,10 @@ function remapSnapshotUserReferences(
     const employeeId = required(row.employeeId);
     const createdById = required(row.createdById);
     if (!employeeId || !createdById) return null;
-    const updatedById = optional(row.updatedById);
-    if (updatedById === null) return null;
+    const updatedById = row.updatedById === undefined || row.updatedById === null || row.updatedById === ""
+      ? row.updatedById
+      : required(row.updatedById);
+    if (row.updatedById !== undefined && row.updatedById !== null && row.updatedById !== "" && updatedById === null) return null;
     let history = row.history;
     if (Array.isArray(history)) {
       const mappedHistory = history.map((entry) => {
@@ -198,8 +196,11 @@ function remapSnapshotUserReferences(
     return scopeId ? { ...row, scopeId } : null;
   });
   mapRows("teams", (row) => {
-    const supervisorId = optional(row.supervisorId);
-    return supervisorId === null ? null : { ...row, ...(row.supervisorId !== undefined ? { supervisorId } : {}) };
+    const supervisorId = row.supervisorId === undefined || row.supervisorId === null || row.supervisorId === ""
+      ? row.supervisorId
+      : required(row.supervisorId);
+    if (row.supervisorId !== undefined && row.supervisorId !== null && row.supervisorId !== "" && supervisorId === null) return null;
+    return { ...row, ...(row.supervisorId !== undefined ? { supervisorId } : {}) };
   });
   mapRows("projects", (row) => {
     const mapped: Record<string, unknown> = { ...row };
