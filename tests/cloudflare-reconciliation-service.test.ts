@@ -6,6 +6,7 @@ import {
   type ReconciliationDataSource,
 } from "../src/services/cloudflareReconciliationService";
 import type { LocalMigrationBackupV1 } from "../src/services/localMigrationBackup";
+import { readLocalDataSnapshot } from "../src/services/localDataSnapshot";
 
 const collections = [
   "admin_config", "schedules", "outing_requests", "companies", "tasks",
@@ -29,6 +30,7 @@ const localAdmin = {
 };
 
 const cloudAdmin = { ...localAdmin, id: "cloud-admin" };
+const defaultLocalData = readLocalDataSnapshot({ length: 0, getItem: () => null, key: () => null });
 
 function backup(entries: Record<string, unknown> = {}): LocalMigrationBackupV1 {
   return {
@@ -54,7 +56,7 @@ function source(overrides: Partial<ReconciliationDataSource> = {}): Reconciliati
         permissions: [],
         canAccessPlanning: true,
         users: [cloudAdmin],
-        data: Object.fromEntries(collections.map((name) => [name, []])),
+        data: defaultLocalData,
         counts: {},
       } as unknown as Awaited<ReturnType<ReconciliationDataSource["getBootstrap"]>>;
     },
@@ -105,7 +107,7 @@ test("reports business-data differences without exposing record payloads", async
           canAccessPlanning: true,
           users: [cloudAdmin],
           data: {
-            ...Object.fromEntries(collections.map((name) => [name, []])),
+            ...defaultLocalData,
             companies: [{ id: "cloud-company", name: "Cloud company" }],
           },
           counts: {},
