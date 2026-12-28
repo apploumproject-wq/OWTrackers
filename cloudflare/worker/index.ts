@@ -5423,22 +5423,63 @@ export default {
           if (!body || !Array.isArray(body.permissions) ||
               body.permissions.some((p) => typeof p !== "string" || !configurable.includes(p)) ||
               new Set(body.permissions).size !== body.permissions.length) return json({ error: "invalid_permissions" }, 400);
+          const operationId = body.operationId;
+          if (!isValidDataMutationOperationId(operationId)) return json({ error: "invalid_operation_id" }, 400);
           const enabled = body.permissions as string[];
+          const requestDigest = await digestDataMutationRequest([{ permissions: enabled }]);
+          const previousReceipt = await env.DB.prepare(
+            "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+          ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+          if (previousReceipt) {
+            if (previousReceipt.actor_user_id !== actor.id || previousReceipt.request_digest !== requestDigest) {
+              return json({ error: "operation_id_conflict" }, 409);
+            }
+            try {
+              const previousResponse = JSON.parse(previousReceipt.response_json) as Record<string, unknown>;
+              return json({ ...previousResponse, replayed: true });
+            } catch {
+              return json({ error: "invalid_mutation_receipt" }, 500);
+            }
+          }
           const oldRows = await env.DB.prepare("SELECT permission FROM supervisor_permissions WHERE enabled = 1 ORDER BY permission").all<{ permission: string }>();
           const before = (oldRows.results ?? []).map((row) => row.permission);
           const now = new Date().toISOString();
+          const responseBody = { ok: true, enabled };
           const statements: D1Statement[] = [
             env.DB.prepare("DELETE FROM supervisor_permissions WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"),
             ...configurable.map((permission) => env.DB.prepare(
               "INSERT INTO supervisor_permissions (permission, enabled, updated_at, updated_by) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
             ).bind(permission, enabled.includes(permission) ? 1 : 0, now, actor.id)),
             env.DB.prepare("INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, before_json, after_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))")
-              .bind(`aud_${hex(crypto.getRandomValues(new Uint8Array(12)))}`, actor.id, "access.supervisor_permissions.update", "permission_set", "supervisor", JSON.stringify(before), JSON.stringify(enabled), now),
+              .bind("aud_" + hex(crypto.getRandomValues(new Uint8Array(12))), actor.id, "access.supervisor_permissions.update", "permission_set", "supervisor", JSON.stringify(before), JSON.stringify(enabled), now),
+            env.DB.prepare(
+              "INSERT INTO data_mutation_receipts (operation_id, actor_user_id, request_digest, response_json, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM migration_batches WHERE status IN ('running', 'failed'))"
+            ).bind(operationId, actor.id, requestDigest, JSON.stringify(responseBody), now),
           ];
-          await env.DB.batch(statements);
-          const applied = await env.DB.prepare("SELECT COUNT(*) AS total FROM supervisor_permissions WHERE updated_at = ?").bind(now).first<{ total: number }>();
+          try {
+            await env.DB.batch(statements);
+          } catch (error) {
+            const committedReceipt = await env.DB.prepare(
+              "SELECT actor_user_id, request_digest, response_json FROM data_mutation_receipts WHERE operation_id = ?"
+            ).bind(operationId).first<{ actor_user_id: string; request_digest: string; response_json: string }>();
+            if (committedReceipt) {
+              if (committedReceipt.actor_user_id !== actor.id || committedReceipt.request_digest !== requestDigest) {
+                return json({ error: "operation_id_conflict" }, 409);
+              }
+              try {
+                const previousResponse = JSON.parse(committedReceipt.response_json) as Record<string, unknown>;
+                return json({ ...previousResponse, replayed: true });
+              } catch {
+                return json({ error: "invalid_mutation_receipt" }, 500);
+              }
+            }
+            if (await hasBlockingMigration(env.DB)) return json({ error: "migration_in_progress" }, 503);
+            throw error;
+          }
+          const applied = await env.DB.prepare("SELECT COUNT(*) AS total FROM supervisor_permissions WHERE updated_at = ? AND updated_by = ?")
+            .bind(now, actor.id).first<{ total: number }>();
           if ((applied?.total ?? 0) !== configurable.length) return json({ error: "migration_in_progress" }, 503);
-          return json({ ok: true, enabled });
+          return json(responseBody);
         }
 
         if (request.method === "GET" && path === "/api/access/planning") {
