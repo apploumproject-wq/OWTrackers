@@ -126,6 +126,21 @@ Le contrat `src/services/readRepository.ts` définit maintenant une interface g�
 
 Les types d'instantané restent volontairement distincts : le contrat commun n'implique pas que les deux formats sont déjà équivalents. La normalisation métier partagée et le filtrage identique par périmètre utilisateur sont encore à réaliser avant toute substitution de source dans React. Aucun composant de l'application n'utilise encore ces adaptateurs.
 
+## Contrôle de concordance après import — 28 décembre 2026
+
+Le panneau administrateur propose un contrôle en lecture seule lorsque le lot d'import est confirmé comme terminé.
+
+- Le mapping utilisé est celui renvoyé et conservé par la préparation du lot ; le contrôle ne le recalcule pas et ne devine aucun identifiant.
+- La sauvegarde locale en mémoire est comparée au bootstrap Cloudflare pour les 20 collections métier.
+- Les comptes sont comparés via la liste complète `GET /api/users`, y compris les comptes désactivés et archivés ; les mots de passe, hashes, sessions et jetons ne sont pas projetés dans le rapport.
+- Les permissions superviseur et les accès Planning sont relus via leurs endpoints administrateur. Les accès Planning explicites excluent les administrateurs et les comptes inactifs, conformément au périmètre de l'API.
+- Le rapport n'affiche que des états et des nombres d'enregistrements par rubrique. Il n'affiche pas le contenu des données métier.
+- Les appels distants sont des lectures uniquement : bootstrap, comptes, permissions superviseur et accès Planning. Aucune écriture locale ou Cloudflare n'est effectuée.
+- Les états sont distincts : `matched` (concordance complète), `different` (écarts détectés) et `incomplete` (données, collections ou correspondances insuffisantes). Une absence de données n'est jamais interprétée silencieusement comme une concordance.
+- Ce contrôle ne déclenche pas le cutover et ne modifie pas la source de données de l'application.
+
+Le contrôle TypeScript frontend est exécuté séparément avec `tsconfig.app.json`. Les tests automatisés restent exécutés par le workflow CI.
+
 ## Critères avant cutover
 
 - Toutes les collections métier utilisées par l’interface ont un endpoint serveur et une règle d’autorisation testée.
