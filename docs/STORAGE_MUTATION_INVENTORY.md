@@ -116,7 +116,7 @@ Cette section remplace les statuts plus anciens du tableau ci-dessus lorsque ceu
 | Chargement des données | `GET /data/bootstrap`, `GET /access/me` | `getBootstrap` | Lecture serveur disponible ; l'application principale lit encore localStorage |
 | Référentiels globaux | `POST /data/mutations` | `mutate` | CRUD global borné, validation, version attendue, audit et reçu idempotent ; pas encore appelé par les écrans métier |
 | Comptes | `POST /users`, `POST /users/update`, `POST /users/import` | `importUsers` seulement | Création/modification serveur disponibles ; wrappers client de création et mise à jour encore manquants |
-| Permissions superviseur | `GET/POST /access/supervisor-permissions` | aucun wrapper dédié | Route serveur présente ; transport client à compléter |
+| Permissions superviseur | `GET/POST /access/supervisor-permissions` | `getSupervisorPermissions`, `saveSupervisorPermissions` | Lecture/écriture disponibles ; POST idempotent par `operationId`, avec reçu atomique et audit |
 | Accès planning | `GET /access/planning`, `POST /access/planning` et `POST /planning/access` | `setPlanningAccess` | Écriture disponible ; harmoniser la lecture et éviter les deux chemins d'écriture concurrents |
 | Horaires | `POST /schedules/save` et transaction compte | `saveEmployeeSchedule` | Écriture disponible |
 | Planning manuel | `POST /planning/manual-row`, `/planning/day-row/add`, `/planning/manual-row/delete` | trois méthodes dédiées | Écriture atomique des lignes et compteurs disponible |
@@ -134,7 +134,7 @@ Cette section remplace les statuts plus anciens du tableau ci-dessus lorsque ceu
 ### Prochain ordre de travail
 
 1. Stabiliser la CI complète, y compris les tests SQLite du rollback et l'intégration D1 locale.
-2. Compléter les wrappers client manquants pour les comptes et les permissions superviseur ; ajouter l'idempotence à la route de permissions si elle doit être utilisée en production.
+2. Compléter les wrappers client manquants pour la création et la mise à jour des comptes ; les permissions superviseur disposent maintenant de wrappers et d'une idempotence serveur par `operationId`.
 3. Établir un adaptateur de dépôt avec un mode Cloudflare explicitement désactivé par défaut, sans modifier le comportement local actuel.
 4. Connecter d'abord la lecture bootstrap dans un parcours de test isolé, comparer les nombres et les identifiants par collection, puis brancher les mutations domaine par domaine.
 5. Garder le cutover, la création de ressources Cloudflare et le déploiement derrière une confirmation explicite.
