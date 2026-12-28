@@ -343,7 +343,7 @@ export function CloudflareMigrationPanel() {
                 <div className="rounded-lg border border-slate-200 dark:border-[#51495E] p-3 space-y-1.5 text-xs">
                   <div className="font-semibold text-slate-900 dark:text-white">Contrôle local : {localReport.valid ? "valide" : "à corriger"}</div>
                   <div className="text-slate-600 dark:text-[#C8C2D0]">{localReport.keyCount} rubriques · {localReport.recordCount} enregistrements · {localReport.accountCount} comptes</div>
-                  {localReport.issues.length > 0 && <ul className="list-disc pl-4 text-red-700 dark:text-red-300">{localReport.issues.map((issue, index) => <li key={index}>{issue.code} — {issue.path}</li>)}</ul>}
+                  {localReport.issues.length > 0 && <ul className="list-disc pl-4 text-red-700 dark:text-red-300">{localReport.issues.map((issue, index) => <li key={index}>{issue.code} — {issue.message}</li>)}</ul>}
                 </div>
               )}
 
