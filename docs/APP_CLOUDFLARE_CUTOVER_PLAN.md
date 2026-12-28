@@ -185,3 +185,15 @@ Les tests du client couvrent la lecture, les options de requête, les réponses 
 
 
 Le helper `extractEnabledNonAdminPlanningAccessIds()` transforme la réponse validée de `getPlanningAccess()` en liste d'identifiants autorisés exploitable par le comparateur. Il ignore les lignes admin, car le rôle admin donne accès au planning indépendamment de l'indicateur stocké, et ne retient que les utilisateurs non-admin dont `enabled === true`. Il signale les lignes invalides et les identifiants dupliqués au lieu de produire silencieusement une liste partielle. Tests dédiés ajoutés.
+
+
+### Instantané local des accès — 28 décembre 2026
+
+Le module `src/services/localAccessSnapshot.ts` complète la comparaison des comptes sans mélanger les autorisations aux vingt collections métier :
+
+- `owtrackers_supervisor_perms_v1` est lu séparément. Si la clé est absente, l'instantané reprend exactement le repli historique `BASE_ROLE_PERMISSIONS.supervisor` utilisé par `getSupervisorPermissions()`. Une valeur présente mais invalide reste incomplète ; aucun repli silencieux n'est appliqué.
+- `owtrackers_planning_access_users_v1` est lu séparément. Si la clé est absente, la liste vide reproduit le comportement de `getPlanningAuthorizedUserIds()`.
+- Les références utilisateur du Planning sont remappées uniquement avec la table explicite issue du plan de migration validé. Une référence non mappée ou une collision après remappage rend cette partie incomplète.
+- Le lecteur utilise l'interface Storage injectée, n'appelle aucun getter de `storageService` et n'écrit rien dans localStorage.
+
+Les deux comparaisons restent indépendantes : les permissions configurables des superviseurs ne sont pas les autorisations nominatives d'accès au Planning. Les données lues par cet adaptateur doivent être transmises séparément à `compareAccountsAndAccess`, avec les listes Cloudflare validées par leurs endpoints respectifs. Tests dédiés dans `tests/local-access-snapshot.test.ts`.
