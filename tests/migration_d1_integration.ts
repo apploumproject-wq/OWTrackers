@@ -6,6 +6,29 @@ import { buildMigrationImportPlan } from "../cloudflare/worker/migration-import-
 const origin = process.env.OWTRACKERS_TEST_ORIGIN ?? "http://127.0.0.1:8787";
 const setupSecret = "local-ci-only-setup-secret";
 const passwordHash = "a".repeat(32) + "$" + "b".repeat(64);
+const emptyStaticEntries = {
+  owtrackers_admin_config_v1: { lunchBreakMinutes: 60 },
+  owtrackers_schedules_v2: [],
+  owtrackers_outing_requests_v2: [],
+  owtrackers_companies_v1: [],
+  owtrackers_tasks_v1: [],
+  owtrackers_company_task_map_v1: {},
+  owtrackers_accounts_v2: [],
+  owtrackers_teams_v2: [],
+  owtrackers_supervisor_perms_v1: [],
+  owtrackers_ref_times_v1: [],
+  owtrackers_objectives_v2: [],
+  owtrackers_qc_criteria_v1: [],
+  owtrackers_qc_records_v2: [],
+  owtrackers_correction_requests_v2: [],
+  owtrackers_audit_logs_v2: [],
+  owtrackers_projects_v1: [],
+  owtrackers_form_templates_v1: [],
+  owtrackers_leaves_v1: [],
+  owtrackers_planning_manual_rows_v1: [],
+  owtrackers_planning_day_counts_v1: {},
+  owtrackers_planning_access_users_v1: [],
+};
 
 async function api(
   path: string,
@@ -57,6 +80,7 @@ async function main() {
     createdAt: "2026-12-24T10:00:00.000Z",
     sourceOrigin: "https://legacy-owtrackers.example",
     entries: {
+      ...emptyStaticEntries,
       owtrackers_accounts_v2: [
         {
           id: "local-admin", username: "oldadmin", email: "admin@example.test",
@@ -81,7 +105,7 @@ async function main() {
         plannedEnd: "17:30", restDays: [], isCustom: false,
       }],
     },
-    summary: { keyCount: 4, recordCount: 5, jsonBytes: 2000 },
+    summary: { keyCount: 21, recordCount: 6, jsonBytes: 2000 },
   };
 
   const previewResult = await api("/api/migration/preview", "POST", backup, cookie);
@@ -138,8 +162,8 @@ async function main() {
   const plan = buildMigrationImportPlan(backup.entries, prepared.data.userMapping, new Set(prepared.data.newUserTargetIds));
   assert.equal(plan.valid, true, JSON.stringify(plan.issues));
   const manifest = await buildMigrationImportManifest(plan, preview.digest);
-  assert.equal(manifest.totalRecordCount, 4);
-  assert.equal(manifest.chunks.length, 4);
+  assert.equal(manifest.totalRecordCount, 11);
+  assert.equal(manifest.chunks.length, 6);
   assert.equal(manifest.chunks[0].target, "users");
 
   for (let index = 0; index < plan.chunks.length; index += 1) {
