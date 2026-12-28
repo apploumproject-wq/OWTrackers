@@ -262,7 +262,13 @@ export function validateLocalMigrationBackup(
   for (const [key, value] of Object.entries(entries)) {
     if (key === "owtrackers_company_task_map_v1" || key === "owtrackers_planning_day_counts_v1" ||
         key === "owtrackers_admin_config_v1") {
-      if (!asObject(value)) addIssue(issues, "error", "INVALID_OBJECT_TYPE", `La rubrique ${key} doit être un objet.`);
+      const objectValue = asObject(value);
+      if (!objectValue) {
+        addIssue(issues, "error", "INVALID_OBJECT_TYPE", `La rubrique ${key} doit être un objet.`);
+      } else if (key === "owtrackers_admin_config_v1" &&
+          typeof objectValue.lunchBreakMinutes !== "number") {
+        addIssue(issues, "error", "INVALID_ADMIN_CONFIG", "La configuration globale ne contient pas une valeur numérique valide pour la pause déjeuner.");
+      }
       continue;
     }
     if (key.startsWith("owtrackers_shift_v2_") && !asObject(value)) {
