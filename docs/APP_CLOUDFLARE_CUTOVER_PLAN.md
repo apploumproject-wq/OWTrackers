@@ -99,7 +99,7 @@ Le module `src/services/localDataSnapshot.ts` lit explicitement les clés localS
 - Les activités et états de shift sont rassemblés depuis leurs clés par utilisateur ; l'identifiant utilisateur sert d'identifiant stable à l'état de shift.
 - Les horaires utilisent `userId` comme identifiant stable ; la configuration singleton utilise l'identifiant D1 confirmé `__global__` ; les compteurs de planning (map locale date→nombre) sont convertis en lignes `{id: date, count}`, comme les enregistrements D1.
 - Les correspondances société-tâches sont converties en lignes avec `id` et `companyId` identiques ; les valeurs non conformes sont déclarées incomplètes.
-- Une clé locale absente est traitée comme une collection vide, conformément au planificateur d’import qui ignore les clés absentes ; une clé présente mais illisible ou de structure incorrecte reste `undefined` et rend la comparaison incomplète.
+- Les clés absentes qui ont une valeur initiale historique (configuration, sociétés, tâches, correspondances société/tâches, temps de référence, critères qualité et modèles de formulaire) sont matérialisées dans la sauvegarde et dans l’instantané en lecture seule, sans écrire dans localStorage. Les autres clés statiques absentes conservent leur valeur par défaut vide. Une clé présente mais illisible ou de structure incorrecte reste `undefined` et rend la comparaison incomplète.
 - Le mapping local est en lecture seule et reçoit une interface Storage injectée ; il ne dépend pas directement de `window`, ce qui permet des tests isolés.
 - Les données locales sont globales. L'instantané ne doit être comparé qu'à un bootstrap Cloudflare admin/manager du même état de données. Aucun filtrage local par rôle non-admin n'est encore appliqué.
 
@@ -136,7 +136,7 @@ Le panneau administrateur propose un contrôle en lecture seule lorsque le lot d
 - Les permissions superviseur et les accès Planning sont relus via leurs endpoints administrateur. Les accès Planning explicites excluent les administrateurs et les comptes inactifs, conformément au périmètre de l'API.
 - Le rapport n'affiche que des états et des nombres d'enregistrements par rubrique. Il n'affiche pas le contenu des données métier.
 - Les appels distants sont des lectures uniquement : bootstrap, comptes, permissions superviseur et accès Planning. Aucune écriture locale ou Cloudflare n'est effectuée.
-- Une configuration globale présente est validée selon le comportement du getter historique : `lunchBreakMinutes` doit être numérique. Une clé absente reste un état par défaut vide, identique au plan d'import qui n'ajoute aucune ligne.
+- Une configuration globale absente est représentée par `INITIAL_ADMIN_CONFIG`, comme le getter historique ; une configuration présente doit contenir un `lunchBreakMinutes` numérique. La sauvegarde exporte cette valeur initiale sans modifier localStorage.
 - Les états sont distincts : `matched` (concordance complète), `different` (écarts détectés) et `incomplete` (données, collections ou correspondances insuffisantes). Une absence de données n'est jamais interprétée silencieusement comme une concordance.
 - Ce contrôle ne déclenche pas le cutover et ne modifie pas la source de données de l'application.
 
