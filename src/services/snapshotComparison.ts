@@ -4,6 +4,11 @@
  * This module is pure: it does not read storage, call the network, log records,
  * or write data. Callers must provide snapshots from the same account scope.
  */
+export interface CloudflareBootstrapSnapshot {
+  schemaVersion: number;
+  data: Record<string, unknown[]>;
+}
+
 export interface SnapshotComparisonInput {
   local: Record<string, unknown[] | undefined>;
   remote: Record<string, unknown[] | undefined>;
@@ -139,4 +144,23 @@ export function compareSnapshots(input: SnapshotComparisonInput): SnapshotCompar
     collections,
     totals,
   };
+}
+
+/**
+ * Compare against the exact app-record collection map returned by the Worker.
+ * Account/session metadata is deliberately excluded; this compares only the
+ * collections represented by the local migration snapshot.
+ */
+export function compareLocalSnapshotToBootstrap(
+  local: Record<string, unknown[] | undefined>,
+  bootstrap: CloudflareBootstrapSnapshot,
+): SnapshotComparison {
+  if (bootstrap.schemaVersion !== 1 || !bootstrap.data || typeof bootstrap.data !== "object") {
+    return compareSnapshots({ local: {}, remote: {}, collections: [...DEFAULT_COLLECTIONS] });
+  }
+  return compareSnapshots({
+    local,
+    remote: bootstrap.data,
+    collections: [...DEFAULT_COLLECTIONS],
+  });
 }
