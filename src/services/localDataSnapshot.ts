@@ -11,9 +11,10 @@ import {
 /**
  * Read-only normalization of the legacy localStorage layout.
  *
- * This module never writes to storage and does not initialize missing defaults.
- * Missing or malformed keys remain undefined so comparisons report "incomplete"
- * instead of treating unreadable data as an empty collection.
+ * This module never writes to storage. Missing keys with historical seeded
+ * defaults are represented from the same constants as storageService; other
+ * absent collections use their legacy empty default. Malformed present keys
+ * remain undefined so comparisons report "incomplete".
  */
 export interface LocalStorageReader {
   readonly length: number;
