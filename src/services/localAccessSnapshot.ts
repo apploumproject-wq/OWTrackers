@@ -54,7 +54,11 @@ export function readLocalAccessSnapshot(
   let planningAccessUserIds: string[] | undefined;
   if (localPlanningIds) {
     if (!sourceToTargetUserIds) {
-      planningAccessUserIds = [...localPlanningIds];
+      if (localPlanningIds.length === 0) {
+        planningAccessUserIds = [];
+      } else {
+        issues.push({ code: "LOCAL_PLANNING_ACCESS_MAPPING_REQUIRED" });
+      }
     } else {
       const mapped = localPlanningIds.map((id) => sourceToTargetUserIds[id]);
       if (mapped.some((id) => typeof id !== "string" || !id.trim())) {
