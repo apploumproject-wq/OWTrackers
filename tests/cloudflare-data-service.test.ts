@@ -406,3 +406,70 @@ test("planning client exposes manual row, day count and access mutations", async
     globalThis.fetch = originalFetch;
   }
 });
+
+test("supervisor permission client reads validated options and enabled permissions", async () => {
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input);
+    requestInit = init;
+    return new Response(JSON.stringify({
+      allowedOptions: ["manage:employees", "manage:quality"],
+      enabled: ["manage:quality"],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const result = await cloudflareDataService.getSupervisorPermissions();
+    assert.equal(requestUrl, "/api/access/supervisor-permissions");
+    assert.equal(requestInit?.method, "GET");
+    assert.deepEqual(result.enabled, ["manage:quality"]);
+    assert.deepEqual(result.allowedOptions, ["manage:employees", "manage:quality"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("supervisor permission client sends a stable operation ID and validates the response", async () => {
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input);
+    requestInit = init;
+    return new Response(JSON.stringify({ ok: true, enabled: ["manage:quality"], replayed: true }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const operationId = "operation-supervisor-permissions-0001";
+    const result = await cloudflareDataService.saveSupervisorPermissions(operationId, ["manage:quality"]);
+    assert.equal(requestUrl, "/api/access/supervisor-permissions");
+    assert.equal(requestInit?.method, "POST");
+    assert.equal(requestInit?.credentials, "same-origin");
+    assert.deepEqual(JSON.parse(String(requestInit?.body)), {
+      operationId,
+      permissions: ["manage:quality"],
+    });
+    assert.deepEqual(result.enabled, ["manage:quality"]);
+    assert.equal(result.replayed, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("supervisor permission client rejects invalid operation IDs and duplicate permissions", async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({ ok: true, enabled: [] }), {
+    status: 200, headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.saveSupervisorPermissions("short", []),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_operation_id",
+    );
+    await assert.rejects(
+      cloudflareDataService.saveSupervisorPermissions("operation-supervisor-duplicate-0001", ["manage:quality", "manage:quality"]),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_permissions",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
