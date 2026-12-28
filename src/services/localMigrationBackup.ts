@@ -302,8 +302,31 @@ export function validateLocalMigrationBackup(
   collectIds(companies, "Sociétés", companyIds);
   collectIds(tasks, "Tâches", taskIds);
 
+  // Schedule records are keyed by userId in localStorage and deliberately do
+  // not carry an id field. Keep validation aligned with the import planner,
+  // which uses userId as the stable D1 record ID.
+  const schedules = entries["owtrackers_schedules_v2"];
+  if (Array.isArray(schedules)) {
+    const seenScheduleUsers = new Set<string>();
+    for (let index = 0; index < schedules.length; index += 1) {
+      const row = asObject(schedules[index]);
+      if (!row) {
+        addIssue(issues, "error", "INVALID_RECORD", `Horaires : l'enregistrement ${index + 1} n'est pas un objet.`);
+        continue;
+      }
+      if (typeof row.userId !== "string" || !row.userId.trim()) {
+        addIssue(issues, "error", "SCHEDULE_USER_ID_REQUIRED", `Horaires : identifiant utilisateur manquant à l'enregistrement ${index + 1}.`);
+        continue;
+      }
+      if (seenScheduleUsers.has(row.userId)) {
+        addIssue(issues, "error", "DUPLICATE_SCHEDULE_USER", `Plusieurs horaires sont associés au même compte : ${row.userId}.`);
+      }
+      seenScheduleUsers.add(row.userId);
+    }
+  }
+
   for (const key of ARRAY_KEYS) {
-    if (["owtrackers_accounts_v2", "owtrackers_teams_v2", "owtrackers_companies_v1", "owtrackers_tasks_v1"].includes(key)) continue;
+    if (["owtrackers_accounts_v2", "owtrackers_teams_v2", "owtrackers_companies_v1", "owtrackers_tasks_v1", "owtrackers_schedules_v2"].includes(key)) continue;
     const items = entries[key];
     if (!Array.isArray(items)) continue;
     collectIds(items, key, new Set<string>());
