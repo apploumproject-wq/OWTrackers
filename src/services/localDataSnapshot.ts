@@ -51,11 +51,46 @@ function readArray(storage: LocalStorageReader, key: string): unknown[] | undefi
   return Array.isArray(value) ? value : undefined;
 }
 
+function readAdminConfig(storage: LocalStorageReader): unknown[] | undefined {
+  const value = readJson(storage, KEYS.adminConfig);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return [{ ...(value as Record<string, unknown>), id: "__global__" }];
+}
+
+function readSchedules(storage: LocalStorageReader): unknown[] | undefined {
+  const rows = readArray(storage, KEYS.schedules);
+  if (!rows) return undefined;
+  return rows.map((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const row = value as Record<string, unknown>;
+    if (typeof row.userId !== "string" || !row.userId ||
+        (row.id !== undefined && row.id !== row.userId)) return null;
+    return { ...row, id: row.userId };
+  }).every((row) => row !== null)
+    ? rows.map((value) => ({ ...(value as Record<string, unknown>), id: (value as Record<string, unknown>).userId }))
+    : undefined;
+}
+
 function readCompanyTaskMap(storage: LocalStorageReader): unknown[] | undefined {
   const value = readJson(storage, KEYS.companyTaskMap);
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  return Object.entries(value as Record<string, unknown>)
-    .map(([companyId, taskIds]) => ({ id: companyId, companyId, taskIds }));
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (!entries.every(([companyId, taskIds]) =>
+    Boolean(companyId) && Array.isArray(taskIds) &&
+    taskIds.every((taskId) => typeof taskId === "string" && taskId.length > 0)
+  )) return undefined;
+  return entries.map(([companyId, taskIds]) => ({ id: companyId, companyId, taskIds }));
+}
+
+function readPlanningDayCounts(storage: LocalStorageReader): unknown[] | undefined {
+  const value = readJson(storage, KEYS.planningDayCounts);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (!entries.every(([dateYmd, count]) =>
+    /^\\d{4}-\\d{2}-\\d{2}$/.test(dateYmd) &&
+    Number.isSafeInteger(count) && Number(count) >= 0
+  )) return undefined;
+  return entries.map(([dateYmd, count]) => ({ id: dateYmd, count }));
 }
 
 function readDynamicRows(
@@ -92,8 +127,8 @@ function readDynamicRows(
  */
 export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSnapshot {
   const snapshot: LocalDataSnapshot = {
-    admin_config: undefined,
-    schedules: readArray(storage, KEYS.schedules),
+    admin_config: readAdminConfig(storage),
+    schedules: readSchedules(storage),
     outing_requests: readArray(storage, KEYS.outingRequests),
     companies: readArray(storage, KEYS.companies),
     tasks: readArray(storage, KEYS.tasks),
@@ -109,9 +144,7 @@ export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSna
     form_templates: readArray(storage, KEYS.formTemplates),
     leaves: readArray(storage, KEYS.leaves),
     planning_manual_rows: readArray(storage, KEYS.planningManualRows),
-    // Day-count data is a date->count map locally but row records remotely.
-    // Keep it incomplete until the canonical remote row shape is confirmed.
-    planning_day_counts: undefined,
+    planning_day_counts: readPlanningDayCounts(storage),
     shift_states: readDynamicRows(storage, KEYS.shiftPrefix, (value, ownerId) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return null;
       const row = value as Record<string, unknown>;
@@ -127,8 +160,6 @@ export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSna
     }),
   };
 
-  // The local singleton and day-count layouts need a confirmed canonical
-  // record ID before they can be compared safely against D1.
   return snapshot;
 }
 
