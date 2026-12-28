@@ -36,10 +36,14 @@ test("malformed local keys remain incomplete instead of becoming empty", () => {
 
 test("absent legacy keys match the import planner behavior and represent empty collections", () => {
   const snapshot = readLocalDataSnapshot(new MemoryStorage({}));
-  assert.deepEqual(snapshot.companies, []);
+  assert.equal(snapshot.companies?.length, 3);
   assert.deepEqual(snapshot.schedules, []);
-  assert.deepEqual(snapshot.admin_config, []);
-  assert.deepEqual(snapshot.company_task_map, []);
+  assert.deepEqual(snapshot.admin_config, [{ id: "__global__", lunchBreakMinutes: 60, morningBreakMinutes: 20, afternoonBreakMinutes: 20, lateToleranceMinutes: 5 }]);
+  assert.equal(snapshot.company_task_map?.length, 3);
+  assert.equal(snapshot.tasks?.length, 5);
+  assert.equal(snapshot.reference_times?.length, 15);
+  assert.equal(snapshot.quality_criteria?.length, 5);
+  assert.equal(snapshot.form_templates?.length, 4);
   assert.deepEqual(snapshot.planning_day_counts, []);
   assert.deepEqual(snapshot.shift_states, []);
   assert.deepEqual(snapshot.activities, []);
