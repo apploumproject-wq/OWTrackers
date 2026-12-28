@@ -136,6 +136,7 @@ Le panneau administrateur propose un contrôle en lecture seule lorsque le lot d
 - Les permissions superviseur et les accès Planning sont relus via leurs endpoints administrateur. Les accès Planning explicites excluent les administrateurs et les comptes inactifs, conformément au périmètre de l'API.
 - Le rapport n'affiche que des états et des nombres d'enregistrements par rubrique. Il n'affiche pas le contenu des données métier.
 - Les appels distants sont des lectures uniquement : bootstrap, comptes, permissions superviseur et accès Planning. Aucune écriture locale ou Cloudflare n'est effectuée.
+- Une configuration globale présente est validée selon le comportement du getter historique : `lunchBreakMinutes` doit être numérique. Une clé absente reste un état par défaut vide, identique au plan d'import qui n'ajoute aucune ligne.
 - Les états sont distincts : `matched` (concordance complète), `different` (écarts détectés) et `incomplete` (données, collections ou correspondances insuffisantes). Une absence de données n'est jamais interprétée silencieusement comme une concordance.
 - Ce contrôle ne déclenche pas le cutover et ne modifie pas la source de données de l'application.
 
@@ -162,11 +163,13 @@ Le module pur `src/services/snapshotComparison.ts` compare deux instantanés dé
 - Les lignes manquantes d'un côté, les contenus différents, les identifiants dupliqués et les lignes sans identifiant sont distingués.
 - Une collection absente d'un instantané est marquée `incomplete`, jamais assimilée à une collection vide.
 - Les clés d'objet sont triées avant comparaison afin de ne pas signaler un écart dû uniquement à l'ordre des propriétés.
+- Les compteurs journaliers sont normalisés avec la date comme identifiant stable ; les lignes qui restent sans identifiant sont signalées.
+- La configuration globale utilise l'identifiant canonique `__global__`. Si la clé locale est présente, le champ `lunchBreakMinutes` doit être numérique, conformément au contrôle historique de `getAdminConfig()`. Une valeur malformée reste incomplète et la validation de sauvegarde la refuse.
 - Le comparateur n'effectue aucun accès réseau, aucune lecture/écriture localStorage et aucune mutation Cloudflare.
 
 **Limite volontaire avant intégration :** les deux instantanés doivent représenter le même compte et le même périmètre d'accès. Le bootstrap Cloudflare applique des filtres par rôle ; comparer directement un stockage local global à un bootstrap employé/superviseur créerait de faux écarts. Les collections agrégées sans champ `id` (notamment les compteurs journaliers) sont signalées comme non rapprochées tant qu'une clé métier stable n'est pas définie.
 
-Le comparateur est testé indépendamment. Il n'est pas encore branché à l'interface et ne déclenche aucune synchronisation.
+Le comparateur reste une fonction pure. Il est maintenant utilisé par `cloudflareReconciliationService.ts` et le panneau administrateur, uniquement après confirmation d'un lot d'import terminé. Cette vérification n'active aucune synchronisation continue et ne déclenche pas le cutover.
 
 
 ## Réconciliation des comptes et des accès — 28 décembre 2026
@@ -183,7 +186,9 @@ Le module pur `src/services/accountAccessComparison.ts` ajoute une comparaison e
 
 Le comparateur est une fonction pure : aucune requête, écriture ou modification d'état n'est déclenchée. Il retourne des identifiants et des noms de champs en écart, jamais les valeurs de comptes. Tests dédiés dans `tests/account-access-comparison.test.ts`.
 
-**Limites d'intégration :** la réconciliation reste une fonction de diagnostic indépendante et n'est pas raccordée à l'interface. Aucune bascule de lecture/écriture de l'application n'est activée.
+L'orchestration `cloudflareReconciliationService.ts` charge les quatre sources Cloudflare en lecture seule et compare la sauvegarde locale avec le mapping renvoyé par le lot. Le panneau administrateur affiche le rapport après import terminé. Tests dédiés dans `tests/cloudflare-reconciliation-service.test.ts`.
+
+**Limite restante :** cette vérification valide une sauvegarde importée ; elle ne remplace pas encore le stockage local comme source active de l'application. Aucune bascule de lecture/écriture de l'application n'est activée.
 
 
 ### Lecture des accès Planning — ajout du 28 décembre 2026
