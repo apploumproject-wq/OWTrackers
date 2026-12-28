@@ -107,6 +107,10 @@ test("exports historical seeded defaults without writing to localStorage", () =>
     assert.equal((backup.entries.owtrackers_ref_times_v1 as unknown[]).length, 15);
     assert.equal((backup.entries.owtrackers_qc_criteria_v1 as unknown[]).length, 5);
     assert.equal((backup.entries.owtrackers_form_templates_v1 as unknown[]).length, 4);
+    assert.deepEqual(backup.entries.owtrackers_supervisor_perms_v1, [
+      "manage:employees", "manage:schedules", "manage:quality",
+      "view:objectives_stats", "approve:outings",
+    ]);
     assert.deepEqual(backup.entries.owtrackers_admin_config_v1, {
       lunchBreakMinutes: 60,
       morningBreakMinutes: 20,
