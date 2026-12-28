@@ -34,10 +34,11 @@ const digest = createHash("sha256").update(JSON.stringify(backup)).digest("hex")
 
 class FakeStatement {
   private values: unknown[] = [];
-  constructor(private readonly query: string, private readonly state: { acquired: boolean; existingBatch?: boolean; changeAfterAcquire?: boolean; blocked?: boolean }) {}
+  constructor(private readonly query: string, private readonly state: { acquired: boolean; existingBatch?: boolean; changeAfterAcquire?: boolean; blocked?: boolean; destinationConflict?: boolean; released?: boolean }) {}
   bind(...values: unknown[]): this { this.values = values; return this; }
   async first<T>(): Promise<T | null> {
     if (this.query.includes("FROM sessions s JOIN users u")) return actor as T;
+    if (this.query.includes("SELECT status FROM migration_batches WHERE id = ?") && this.state.released) return { status: "rolled_back" } as T;
     if (this.query.includes("FROM migration_import_state WHERE batch_id")) {
       return this.state.existingBatch ? {
         user_mapping_json: JSON.stringify({ "local-admin": "cloud-admin", "local-agent": "cloud-agent" }),
@@ -55,6 +56,9 @@ class FakeStatement {
     return null;
   }
   async all<T>(): Promise<{ results?: T[] }> {
+    if (this.query.includes("FROM app_records WHERE collection = ? AND record_id IN") && this.state.destinationConflict) {
+      return { results: [{ recordId: "team-1" }] as T[] };
+    }
     if (this.query.includes("SELECT id, username, matricule, email, role, is_primary_admin FROM users")) {
       const changed = this.state.acquired && this.state.changeAfterAcquire;
       return { results: (changed ? [...destinationUsers, { id: "concurrent-user", username: "concurrent", matricule: null, email: null, role: "employee", is_primary_admin: 0 }] : destinationUsers) as T[] };
@@ -66,7 +70,7 @@ class FakeStatement {
   }
 }
 
-function makeEnv(state: { acquired: boolean; batchCalls: number; existingBatch?: boolean; changeAfterAcquire?: boolean; blocked?: boolean }): Env {
+function makeEnv(state: { acquired: boolean; batchCalls: number; existingBatch?: boolean; changeAfterAcquire?: boolean; blocked?: boolean; destinationConflict?: boolean; released?: boolean }): Env {
   return {
     APP_ORIGIN: "https://owtrackers.example",
     DB: {
@@ -74,7 +78,8 @@ function makeEnv(state: { acquired: boolean; batchCalls: number; existingBatch?:
       async batch(statements: unknown[]) {
         state.batchCalls += 1;
         assert.equal(statements.length, 2);
-        if (!state.blocked) state.acquired = true;
+        if (state.acquired && state.destinationConflict) state.released = true;
+        else if (!state.blocked) state.acquired = true;
         const changes = state.blocked ? 0 : 1;
         return [{ success: true, meta: { changes } }, { success: true, meta: { changes } }];
       },
@@ -161,4 +166,21 @@ test("prepare returns a conflict when another different migration owns the activ
   const body = await response.json() as { error: string };
   assert.equal(body.error, "migration_in_progress");
   assert.equal(state.batchCalls, 1);
+});
+
+
+test("prepare releases the untouched migration lock when insert-only destination keys already exist", async () => {
+  const state = { acquired: false, batchCalls: 0, destinationConflict: true, released: false };
+  const response = await worker.fetch(makeRequest(), makeEnv(state));
+  assert.equal(response.status, 409);
+  const body = await response.json() as {
+    error: string; status: string; writesPerformed: boolean;
+    conflicts: Array<{ target: string; collection: string; recordId: string }>;
+  };
+  assert.equal(body.error, "migration_destination_conflict");
+  assert.equal(body.status, "rolled_back");
+  assert.equal(body.writesPerformed, false);
+  assert.deepEqual(body.conflicts, [{ target: "app_records", collection: "teams", recordId: "team-1" }]);
+  assert.equal(state.batchCalls, 2);
+  assert.equal(state.released, true);
 });
