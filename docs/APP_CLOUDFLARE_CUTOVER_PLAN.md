@@ -91,6 +91,19 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 - Phase F : tests multi-comptes/multi-appareils sur D1 de staging dans le compte Cloudflare distinct d’OWTrackers.
 - Phase G : bascule production seulement après validation et confirmation explicite. Ne pas réutiliser le compte Cloudflare de TLMail.
 
+
+### Adaptateur local en lecture seule — 28 décembre 2026
+
+Le module `src/services/localDataSnapshot.ts` lit explicitement les clés localStorage existantes sans appeler les getters métier de `storageService` : il ne déclenche donc pas leurs initialisations ni leurs écritures implicites. Il transforme les tableaux locaux et les clés dynamiques d'activités/états de shift en instantané normalisé.
+
+- Les activités et états de shift sont rassemblés depuis leurs clés par utilisateur ; l'identifiant utilisateur sert d'identifiant stable à l'état de shift.
+- Une clé absente, illisible ou de structure incorrecte reste `undefined`, donc le comparateur la marque incomplète au lieu de supposer une collection vide.
+- Les clés d'administration singleton et le compteur journalier de planning restent volontairement non comparés : leurs identifiants/structures canoniques côté D1 doivent être confirmés avant rapprochement.
+- Le mapping local est en lecture seule et reçoit une interface Storage injectée ; il ne dépend pas directement de `window`, ce qui permet des tests isolés.
+- Les données locales sont globales. L'instantané ne doit être comparé qu'à un bootstrap Cloudflare admin/manager du même état de données. Aucun filtrage local par rôle non-admin n'est encore appliqué.
+
+Tests ajoutés dans `tests/local-data-snapshot.test.ts` et exécutés par la CI. Ce module n'est pas encore branché à l'interface et ne déclenche aucune requête Cloudflare.
+
 ## Critères avant cutover
 
 - Toutes les collections métier utilisées par l’interface ont un endpoint serveur et une règle d’autorisation testée.
