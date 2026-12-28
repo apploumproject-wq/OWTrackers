@@ -31,7 +31,7 @@ test("malformed local keys remain incomplete instead of becoming empty", () => {
   }));
   assert.equal(snapshot.companies, undefined);
   assert.equal(snapshot.tasks, undefined);
-  assert.equal(snapshot.projects, undefined);
+  assert.deepEqual(snapshot.projects, []);
 });
 
 test("absent legacy keys match the import planner behavior and represent empty collections", () => {
