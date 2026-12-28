@@ -51,6 +51,13 @@ function readArray(storage: LocalStorageReader, key: string): unknown[] | undefi
   return Array.isArray(value) ? value : undefined;
 }
 
+function readCompanyTaskMap(storage: LocalStorageReader): unknown[] | undefined {
+  const value = readJson(storage, KEYS.companyTaskMap);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return Object.entries(value as Record<string, unknown>)
+    .map(([companyId, taskIds]) => ({ id: companyId, companyId, taskIds }));
+}
+
 function readDynamicRows(
   storage: LocalStorageReader,
   prefix: string,
@@ -85,17 +92,12 @@ function readDynamicRows(
  */
 export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSnapshot {
   const snapshot: LocalDataSnapshot = {
-    admin_config: readJson(storage, KEYS.adminConfig) === undefined
-      ? undefined
-      : [readJson(storage, KEYS.adminConfig)],
+    admin_config: undefined,
     schedules: readArray(storage, KEYS.schedules),
     outing_requests: readArray(storage, KEYS.outingRequests),
     companies: readArray(storage, KEYS.companies),
     tasks: readArray(storage, KEYS.tasks),
-    company_task_map: readJson(storage, KEYS.companyTaskMap) === undefined
-      ? undefined
-      : Object.entries(readJson(storage, KEYS.companyTaskMap) as Record<string, unknown>)
-          .map(([companyId, taskIds]) => ({ id: companyId, companyId, taskIds })),
+    company_task_map: readCompanyTaskMap(storage),
     teams: readArray(storage, KEYS.teams),
     reference_times: readArray(storage, KEYS.referenceTimes),
     objectives: readArray(storage, KEYS.objectives),
@@ -127,6 +129,5 @@ export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSna
 
   // The local singleton and day-count layouts need a confirmed canonical
   // record ID before they can be compared safely against D1.
-  snapshot.admin_config = undefined;
   return snapshot;
 }
