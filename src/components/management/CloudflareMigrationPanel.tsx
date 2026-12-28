@@ -179,7 +179,7 @@ export function CloudflareMigrationPanel() {
   );
 
   const handleImport = async () => {
-    if (!backup || !preview || !canImport) return;
+    if (!backup || !preview || !canImport || reconciling) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -217,7 +217,7 @@ export function CloudflareMigrationPanel() {
   };
 
   const handleRollback = async () => {
-    if (!backup || !preview || !batchId || busy) return;
+    if (!backup || !preview || !batchId || busy || reconciling) return;
     const confirmed = window.confirm(
       "Confirmez-vous le retour arrière ? Seules les données encore identiques à celles importées seront supprimées. Si elles ont changé, le serveur refusera toute suppression."
     );
@@ -381,7 +381,7 @@ export function CloudflareMigrationPanel() {
                   {preview.accountReconciliation.warnings.length > 0 && <p className="text-xs text-amber-700 dark:text-amber-300">Avertissements : {preview.accountReconciliation.warnings.join(", ")}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                     <span className="text-[11px] text-slate-500 dark:text-[#C8C2D0]">Empreinte : {preview.digest.slice(0, 12)}…</span>
-                    <button type="button" onClick={handleImport} disabled={busy || !canImport} className="inline-flex items-center gap-2 rounded-lg bg-[#A83CE2] hover:bg-[#7624A8] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                    <button type="button" onClick={handleImport} disabled={busy || reconciling || !canImport} className="inline-flex items-center gap-2 rounded-lg bg-[#A83CE2] hover:bg-[#7624A8] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
                       {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />} Importer / reprendre
                     </button>
                   </div>
@@ -403,7 +403,7 @@ export function CloudflareMigrationPanel() {
                     <div className="text-slate-500 dark:text-[#C8C2D0]">État : {batchStatus || "à vérifier"}</div>
                   </div>
                   {batchStatus !== "rolled_back" && (
-                    <button type="button" disabled={busy || !preview || !backup} onClick={handleRollback} className="px-3 py-2 rounded-lg border border-red-300 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300 disabled:opacity-50">
+                    <button type="button" disabled={busy || reconciling || !preview || !backup} onClick={handleRollback} className="px-3 py-2 rounded-lg border border-red-300 dark:border-red-800 text-xs font-semibold text-red-700 dark:text-red-300 disabled:opacity-50">
                       Annuler cet import
                     </button>
                   )}
