@@ -46,6 +46,43 @@ test("account comparison uses explicit ID mapping and ignores credential fields"
   assert.equal(result.planningAccess.equal, true);
 });
 
+test("account supervisor references are compared after explicit user ID remapping", () => {
+  const localAdmin = { ...base, id: "local-admin" };
+  const cloudAdmin = { ...base, id: "cloud-admin" };
+  const result = compareAccountsAndAccess(input({
+    localAccounts: [
+      localAdmin,
+      { ...base, id: "local-supervisor", username: "supervisor", role: "supervisor", isPrimaryAdmin: false },
+      { ...base, id: "local-employee", username: "employee", role: "employee", isPrimaryAdmin: false, supervisorId: "local-supervisor" },
+    ],
+    cloudflareAccounts: [
+      cloudAdmin,
+      { ...base, id: "cloud-supervisor", username: "supervisor", role: "supervisor", isPrimaryAdmin: false },
+      { ...base, id: "cloud-employee", username: "employee", role: "employee", isPrimaryAdmin: false, supervisorId: "cloud-supervisor" },
+    ],
+    sourceToTargetUserIds: {
+      "local-admin": "cloud-admin",
+      "local-supervisor": "cloud-supervisor",
+      "local-employee": "cloud-employee",
+    },
+    localPlanningAccessUserIds: [],
+    cloudflarePlanningAccessUserIds: [],
+  }));
+  assert.equal(result.complete, true);
+  assert.equal(result.accounts.matched, 3);
+  assert.deepEqual(result.accounts.different, []);
+});
+
+test("unmapped account supervisor references make reconciliation incomplete", () => {
+  const result = compareAccountsAndAccess(input({
+    localAccounts: [{ ...base, supervisorId: "missing-local-supervisor" }],
+  }));
+  assert.equal(result.complete, false);
+  assert.ok(result.issues.some((issue) =>
+    issue.code === "ACCOUNT_SUPERVISOR_ID_UNMAPPED" && issue.field === "supervisorId"
+  ));
+});
+
 test("account status and business profile differences are reported", () => {
   const result = compareAccountsAndAccess(input({
     cloudflareAccounts: [{
