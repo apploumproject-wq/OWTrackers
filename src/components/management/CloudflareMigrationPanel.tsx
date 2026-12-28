@@ -336,6 +336,7 @@ export function CloudflareMigrationPanel() {
                   <input type="file" accept=".json,application/json" onChange={handleSelectBackup} disabled={busy || reconciling} className="sr-only" />
                 </label>
                 {fileName && <p className="text-xs text-slate-500 dark:text-[#C8C2D0]">{fileName}</p>}
+                <p className="text-[11px] text-amber-700 dark:text-amber-300">Attention : cette sauvegarde contient les empreintes de mots de passe des comptes. Le fichier JSON n’est pas chiffré : ne le partagez pas, conservez-le sur un support privé pendant la migration et supprimez-le après validation finale.</p>
                 <p className="text-[11px] text-slate-500 dark:text-[#C8C2D0]">Le fichier complet, y compris les données de comptes nécessaires à la migration, est transmis au Worker Cloudflare pour validation. La prévisualisation ne fait aucune écriture ; l’import commence uniquement après confirmation.</p>
               </div>
 
