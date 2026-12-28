@@ -66,6 +66,14 @@ test("duplicate values and unmapped planning users are reported", () => {
   assert.ok(unmapped.issues.some((issue) => issue.code === "LOCAL_PLANNING_ACCESS_USER_UNMAPPED"));
 });
 
+test("non-empty planning access is incomplete until an explicit ID mapping is supplied", () => {
+  const result = readLocalAccessSnapshot(new MemoryStorage({
+    owtrackers_planning_access_users_v1: JSON.stringify(["local-user-1"]),
+  }));
+  assert.equal(result.planningAccessUserIds, undefined);
+  assert.ok(result.issues.some((issue) => issue.code === "LOCAL_PLANNING_ACCESS_MAPPING_REQUIRED"));
+});
+
 test("many-to-one planning ID mappings are rejected", () => {
   const result = readLocalAccessSnapshot(new MemoryStorage({
     owtrackers_planning_access_users_v1: JSON.stringify(["user-1", "user-2"]),
