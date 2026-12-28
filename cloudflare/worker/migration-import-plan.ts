@@ -29,6 +29,15 @@ const SUPERVISOR_PERMISSIONS = [
   "manage:employees", "manage:schedules", "manage:quality",
   "view:objectives_stats", "approve:outings", "export:reports",
 ] as const;
+// The legacy getter persists the full role baseline, including fixed rights.
+// Only configurable rights are copied into the dedicated D1 table.
+const LEGACY_FIXED_SUPERVISOR_PERMISSIONS = [
+  "view:own_profile", "view:management_dashboard", "manage:leaves", "view:projects",
+] as const;
+const VALID_STORED_SUPERVISOR_PERMISSIONS = new Set<string>([
+  ...SUPERVISOR_PERMISSIONS,
+  ...LEGACY_FIXED_SUPERVISOR_PERMISSIONS,
+]);
 
 const ARRAY_COLLECTIONS: ReadonlyArray<readonly [string, string]> = [
   ["owtrackers_schedules_v2", "schedules"],
@@ -311,7 +320,7 @@ export function buildMigrationImportPlan(
   const supervisorPermissions = normalizedEntries.owtrackers_supervisor_perms_v1;
   if (supervisorPermissions !== undefined) {
     if (!Array.isArray(supervisorPermissions) ||
-        supervisorPermissions.some((permission) => typeof permission !== "string" || !SUPERVISOR_PERMISSIONS.includes(permission as typeof SUPERVISOR_PERMISSIONS[number])) ||
+        supervisorPermissions.some((permission) => typeof permission !== "string" || !VALID_STORED_SUPERVISOR_PERMISSIONS.has(permission)) ||
         new Set(supervisorPermissions).size !== supervisorPermissions.length) {
       issues.push({ code: "INVALID_SUPERVISOR_PERMISSIONS", path: "owtrackers_supervisor_perms_v1" });
     } else {
