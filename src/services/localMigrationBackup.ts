@@ -101,7 +101,7 @@ export function createLocalMigrationBackup(): LocalMigrationBackupV1 {
   const json = JSON.stringify(backupBase, null, 2);
   const summary = {
     keyCount: Object.keys(entries).length,
-    recordCount: Object.values(entries).reduce((total, value) => total + countRecords(value), 0),
+    recordCount: Object.values(entries).reduce<number>((total, value) => total + countRecords(value), 0),
     jsonBytes: new TextEncoder().encode(json).length,
   };
 
@@ -377,7 +377,7 @@ export function validateLocalMigrationBackup(
     }
   }
 
-  const recordCount = Object.values(entries).reduce((total, value) => total + countRecords(value), 0);
+  const recordCount = Object.values(entries).reduce<number>((total, value) => total + countRecords(value), 0);
   return {
     valid: !issues.some((issue) => issue.severity === "error"),
     keyCount: Object.keys(entries).length,
