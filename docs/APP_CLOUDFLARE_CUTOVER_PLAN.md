@@ -107,6 +107,11 @@ Tests ajoutés dans `tests/local-data-snapshot.test.ts` et exécutés par la CI.
 
 
 
+
+### Comparateur branché sur le format réel du bootstrap
+
+`compareLocalSnapshotToBootstrap` prend désormais directement `bootstrap.data`, vérifie la version de schéma (actuellement 1) et compare les vingt collections app_records prévues. Les métadonnées de session, les comptes renvoyés séparément et les informations de permissions ne sont pas mélangés aux collections métier. Une version de schéma inconnue produit un résultat incomplet, jamais un faux succès. Le comparateur ne reçoit que les données du bootstrap : aucune requête ni écriture n'est déclenchée par lui.
+
 ### Comparaison après remappage des comptes
 
 Le plan d'import remappe les identifiants de comptes locaux vers les identifiants Cloudflare. Une comparaison après migration ne peut donc pas comparer naïvement les références utilisateur d'origine avec les nouvelles références. `readLocalDataSnapshot(storage, sourceToTargetUserIds)` accepte maintenant explicitement la table de correspondance et remappe les références utilisées par les horaires, demandes, activités, états de shift, qualité, congés, objectifs, équipes et affectations de projets. Les identifiants métier non liés aux utilisateurs restent inchangés. Si une référence obligatoire n'a pas de correspondance, la collection concernée est marquée incomplète plutôt que comparée avec une fausse équivalence.
