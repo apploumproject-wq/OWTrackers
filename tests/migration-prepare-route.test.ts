@@ -56,7 +56,7 @@ class FakeStatement {
     return null;
   }
   async all<T>(): Promise<{ results?: T[] }> {
-    if (this.query.includes("FROM app_records WHERE collection = ? AND record_id IN") && this.state.destinationConflict) {
+    if (this.query.includes("FROM app_records WHERE collection = ? AND record_id IN") && this.state.destinationConflict && this.values[0] === "teams") {
       return { results: [{ recordId: "team-1" }] as T[] };
     }
     if (this.query.includes("SELECT id, username, matricule, email, role, is_primary_admin FROM users")) {
