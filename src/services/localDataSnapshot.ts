@@ -62,7 +62,11 @@ function readAdminConfig(storage: LocalStorageReader): unknown[] | undefined {
   if (raw === null) return [];
   const value = readJson(storage, KEYS.adminConfig);
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  return [{ ...(value as Record<string, unknown>), id: "__global__" }];
+  const config = value as Record<string, unknown>;
+  // Match storageService.getAdminConfig(): the legacy validity sentinel is
+  // lunchBreakMinutes. A malformed stored object must not look like empty data.
+  if (typeof config.lunchBreakMinutes !== "number") return undefined;
+  return [{ ...config, id: "__global__" }];
 }
 
 function readSchedules(storage: LocalStorageReader): unknown[] | undefined {
