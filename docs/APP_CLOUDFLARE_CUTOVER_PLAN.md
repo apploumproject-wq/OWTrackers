@@ -99,12 +99,19 @@ Le module `src/services/localDataSnapshot.ts` lit explicitement les clés localS
 - Les activités et états de shift sont rassemblés depuis leurs clés par utilisateur ; l'identifiant utilisateur sert d'identifiant stable à l'état de shift.
 - Les horaires utilisent `userId` comme identifiant stable ; la configuration singleton utilise l'identifiant D1 confirmé `__global__` ; les compteurs de planning (map locale date→nombre) sont convertis en lignes `{id: date, count}`, comme les enregistrements D1.
 - Les correspondances société-tâches sont converties en lignes avec `id` et `companyId` identiques ; les valeurs non conformes sont déclarées incomplètes.
-- Une clé absente, illisible ou de structure incorrecte reste `undefined`, donc le comparateur la marque incomplète au lieu de supposer une collection vide.
+- Une clé locale absente est traitée comme une collection vide, conformément au planificateur d’import qui ignore les clés absentes ; une clé présente mais illisible ou de structure incorrecte reste `undefined` et rend la comparaison incomplète.
 - Le mapping local est en lecture seule et reçoit une interface Storage injectée ; il ne dépend pas directement de `window`, ce qui permet des tests isolés.
 - Les données locales sont globales. L'instantané ne doit être comparé qu'à un bootstrap Cloudflare admin/manager du même état de données. Aucun filtrage local par rôle non-admin n'est encore appliqué.
 
 Tests ajoutés dans `tests/local-data-snapshot.test.ts` et exécutés par la CI. Ce module n'est pas encore branché à l'interface et ne déclenche aucune requête Cloudflare.
 
+
+
+### Comparaison après remappage des comptes
+
+Le plan d'import remappe les identifiants de comptes locaux vers les identifiants Cloudflare. Une comparaison après migration ne peut donc pas comparer naïvement les références utilisateur d'origine avec les nouvelles références. `readLocalDataSnapshot(storage, sourceToTargetUserIds)` accepte maintenant explicitement la table de correspondance et remappe les références utilisées par les horaires, demandes, activités, états de shift, qualité, congés, objectifs, équipes et affectations de projets. Les identifiants métier non liés aux utilisateurs restent inchangés. Si une référence obligatoire n'a pas de correspondance, la collection concernée est marquée incomplète plutôt que comparée avec une fausse équivalence.
+
+Cette table de correspondance doit provenir du plan de migration validé ; elle ne doit jamais être devinée. L'adaptateur reste en lecture seule et n'est pas raccordé à l'interface active.
 
 ### Contrat commun de lecture (28 décembre 2026)
 
