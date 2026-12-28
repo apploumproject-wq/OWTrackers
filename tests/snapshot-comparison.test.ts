@@ -77,10 +77,11 @@ test("compares local migration collections against bootstrap data only", () => {
       schemaVersion: 1,
       data: { companies: [{ name: "Alpha", id: "c1" }], tasks: [] },
     },
+    ["companies", "tasks"],
   );
   assert.equal(result.status, "matched");
   assert.equal(result.totals.matched, 2);
-  assert.equal(result.totals.incomplete, 18);
+  assert.equal(result.totals.incomplete, 0);
 });
 
 test("unsupported bootstrap schema is never reported as a successful comparison", () => {
