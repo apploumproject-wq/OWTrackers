@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BASE_ROLE_PERMISSIONS } from "../src/core/permissions";
+import { BASE_ROLE_PERMISSIONS, CONFIGURABLE_SUPERVISOR_PERMISSIONS } from "../src/core/permissions";
 import { readLocalAccessSnapshot } from "../src/services/localAccessSnapshot";
 import type { LocalStorageReader } from "../src/services/localDataSnapshot";
 
@@ -16,10 +16,33 @@ class MemoryStorage implements LocalStorageReader {
 test("absent access keys reproduce the legacy getter defaults without writing", () => {
   const storage = new MemoryStorage({});
   const result = readLocalAccessSnapshot(storage);
-  assert.deepEqual(result.supervisorPermissions, BASE_ROLE_PERMISSIONS.supervisor);
+  assert.deepEqual(
+    result.supervisorPermissions,
+    BASE_ROLE_PERMISSIONS.supervisor.filter((permission) => CONFIGURABLE_SUPERVISOR_PERMISSIONS.includes(permission))
+  );
   assert.deepEqual(result.planningAccessUserIds, []);
   assert.deepEqual(result.issues, []);
   assert.equal(storage.writes, 0);
+});
+
+test("legacy stored supervisor defaults are projected to Worker-configurable permissions", () => {
+  const storage = new MemoryStorage({
+    owtrackers_supervisor_perms_v1: JSON.stringify(BASE_ROLE_PERMISSIONS.supervisor),
+  });
+  const result = readLocalAccessSnapshot(storage);
+  assert.deepEqual(
+    result.supervisorPermissions,
+    BASE_ROLE_PERMISSIONS.supervisor.filter((permission) => CONFIGURABLE_SUPERVISOR_PERMISSIONS.includes(permission))
+  );
+  assert.deepEqual(result.issues, []);
+});
+
+test("unknown stored supervisor permissions make the access snapshot incomplete", () => {
+  const result = readLocalAccessSnapshot(new MemoryStorage({
+    owtrackers_supervisor_perms_v1: JSON.stringify(["permission:unknown"]),
+  }));
+  assert.equal(result.supervisorPermissions, undefined);
+  assert.ok(result.issues.some((issue) => issue.code === "LOCAL_SUPERVISOR_PERMISSIONS_INCOMPLETE"));
 });
 
 test("stored access values are read independently and planning IDs are remapped", () => {
