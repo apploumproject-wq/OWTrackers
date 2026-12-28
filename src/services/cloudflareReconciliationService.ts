@@ -55,10 +55,6 @@ function createBackupStorageReader(entries: Record<string, unknown>): LocalStora
   };
 }
 
-function isAccountRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
-
 export async function reconcileMigrationBackup(
   backup: LocalMigrationBackupV1,
   sourceToTargetUserIds: Readonly<Record<string, string>>,
@@ -69,7 +65,7 @@ export async function reconcileMigrationBackup(
   const localAccess = readLocalAccessSnapshot(storage, sourceToTargetUserIds);
   const localAccountsValue = backup.entries.owtrackers_accounts_v2;
   const localAccounts = Array.isArray(localAccountsValue)
-    ? localAccountsValue.filter(isAccountRecord)
+    ? localAccountsValue as Array<Record<string, unknown>>
     : [];
 
   const [bootstrap, cloudflareAccounts, supervisorPermissions, planningUsers] = await Promise.all([
