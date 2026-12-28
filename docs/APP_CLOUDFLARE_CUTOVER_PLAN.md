@@ -1,5 +1,14 @@
 # OWTrackers — Plan de bascule de l’application vers Cloudflare
 
+### Completeness of version 1 backups
+
+The version 1 exporter always writes every static data key, using explicit defaults
+when a localStorage key is absent. The local parser and Worker envelope validator
+therefore reject a version 1 backup that omits any static section. Empty arrays and
+empty objects are valid; an omitted section is not silently interpreted as empty.
+Per-user activity and shift-state keys remain dynamic and are included only when
+present in the source browser storage.
+
 ## État actuel
 
 - Le Worker et les migrations D1 disposent de l’authentification/session, de l’administration des comptes, du bootstrap en lecture seule et du protocole d’import/reprise/finalisation/rollback.
