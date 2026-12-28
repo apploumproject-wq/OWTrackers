@@ -259,6 +259,44 @@ export const cloudflareDataService = {
     return result;
   },
 
+  async getSupervisorPermissions(): Promise<{ allowedOptions: string[]; enabled: string[] }> {
+    const result = await requestJson<unknown>("/access/supervisor-permissions");
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      throw new CloudflareDataError("La réponse des permissions superviseur est invalide.", 502, "invalid_supervisor_permissions_response");
+    }
+    const value = result as Record<string, unknown>;
+    if (!Array.isArray(value.allowedOptions) || !value.allowedOptions.every((item) => typeof item === "string") ||
+        !Array.isArray(value.enabled) || !value.enabled.every((item) => typeof item === "string") ||
+        value.enabled.some((item) => !(value.allowedOptions as string[]).includes(item))) {
+      throw new CloudflareDataError("La réponse des permissions superviseur est invalide.", 502, "invalid_supervisor_permissions_response");
+    }
+    return { allowedOptions: value.allowedOptions as string[], enabled: value.enabled as string[] };
+  },
+
+  async saveSupervisorPermissions(
+    operationId: string,
+    permissions: readonly string[],
+  ): Promise<{ ok: true; enabled: string[]; replayed?: boolean }> {
+    if (!/^[A-Za-z0-9._:-]{16,128}$/.test(operationId)) {
+      throw new CloudflareDataError("L’identifiant de reprise est invalide.", 400, "invalid_operation_id");
+    }
+    if (new Set(permissions).size !== permissions.length ||
+        permissions.some((permission) => typeof permission !== "string" || !permission.trim())) {
+      throw new CloudflareDataError("La liste des permissions est invalide.", 400, "invalid_permissions");
+    }
+    const result = await postJson<unknown>("/access/supervisor-permissions", {
+      operationId,
+      permissions: [...permissions],
+    });
+    if (!result || typeof result !== "object" || Array.isArray(result) ||
+        (result as Record<string, unknown>).ok !== true ||
+        !Array.isArray((result as Record<string, unknown>).enabled) ||
+        !((result as Record<string, unknown>).enabled as unknown[]).every((item) => typeof item === "string")) {
+      throw new CloudflareDataError("La réponse de mise à jour des permissions est invalide.", 502, "invalid_supervisor_permissions_response");
+    }
+    return result as { ok: true; enabled: string[]; replayed?: boolean };
+  },
+
   async importUsers(
     operationId: string,
     rows: readonly CloudflareExcelImportRow[],
