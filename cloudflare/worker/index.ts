@@ -486,7 +486,7 @@ export default {
 
 
       // Server-side backup validation only. This endpoint deliberately performs
-      // no D1 writes; import remains disabled until account reconciliation exists.
+      // no D1 writes; actual import requires the separately confirmed primary-admin mapping.
       if (request.method === "POST" && path === "/api/migration/preview") {
         const actor = await currentUser(request, env);
         if (!actor) return json({ error: "authentication_required" }, 401);
