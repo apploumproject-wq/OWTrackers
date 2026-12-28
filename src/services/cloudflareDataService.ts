@@ -34,6 +34,13 @@ export interface CloudflareDataMutationResult {
   updatedAt: string | null;
 }
 
+export interface CloudflarePlanningAccessUser {
+  id: string;
+  fullName: string;
+  role: "admin" | "manager" | "supervisor" | "employee";
+  enabled: boolean;
+}
+
 export interface CloudflareManagedUser extends CloudflareAuthUser {
   accountStatus: "actif" | "desactive" | "archive";
   updatedAt?: string;
@@ -333,6 +340,30 @@ export const cloudflareDataService = {
       throw new CloudflareDataError("La réponse de mise à jour du compte est invalide.", 502, "invalid_user_response");
     }
     return (result as { user: CloudflareManagedUser }).user;
+  },
+
+  async getPlanningAccess(): Promise<CloudflarePlanningAccessUser[]> {
+    const result = await requestJson<unknown>("/access/planning");
+    if (!result || typeof result !== "object" || Array.isArray(result) ||
+        !Array.isArray((result as Record<string, unknown>).users)) {
+      throw new CloudflareDataError("La réponse des accès Planning est invalide.", 502, "invalid_planning_access_response");
+    }
+    const users = (result as { users: unknown[] }).users;
+    if (!users.every((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+      const user = item as Record<string, unknown>;
+      return typeof user.id === "string" && user.id.trim().length > 0 &&
+        typeof user.fullName === "string" && user.fullName.trim().length > 0 &&
+        ["admin", "manager", "supervisor", "employee"].includes(String(user.role)) &&
+        typeof user.enabled === "boolean";
+    })) {
+      throw new CloudflareDataError("La réponse des accès Planning est invalide.", 502, "invalid_planning_access_response");
+    }
+    const ids = users.map((item) => (item as { id: string }).id);
+    if (new Set(ids).size !== ids.length) {
+      throw new CloudflareDataError("La réponse des accès Planning contient des doublons.", 502, "invalid_planning_access_response");
+    }
+    return users as CloudflarePlanningAccessUser[];
   },
 
   async getSupervisorPermissions(): Promise<{ allowedOptions: string[]; enabled: string[] }> {
