@@ -100,6 +100,11 @@ test("account status and business profile differences are reported", () => {
 
 test("unmapped local account and planning access prevent a complete result", () => {
   const result = compareAccountsAndAccess(input({
+    localAccounts: [
+      base,
+      { ...base, id: "local-employee", username: "employee", role: "employee", isPrimaryAdmin: false },
+    ],
+    localPlanningAccessUserIds: ["local-employee"],
     sourceToTargetUserIds: {},
   }));
   assert.equal(result.complete, false);
@@ -119,6 +124,43 @@ test("missing and extra accounts are distinguished", () => {
   }));
   assert.deepEqual(result.accounts.missingInCloudflare, ["cloud-employee"]);
   assert.deepEqual(result.accounts.extraInCloudflare, ["cloud-extra"]);
+});
+
+test("local planning access ignores admins and inactive accounts", () => {
+  const result = compareAccountsAndAccess(input({
+    localAccounts: [
+      base,
+      { ...base, id: "local-employee", username: "employee", role: "employee", isPrimaryAdmin: false },
+      { ...base, id: "local-archived", username: "archived", role: "employee", accountStatus: "archive", isPrimaryAdmin: false },
+    ],
+    cloudflareAccounts: [
+      { ...base, id: "cloud-admin" },
+      { ...base, id: "cloud-employee", username: "employee", role: "employee", isPrimaryAdmin: false },
+      { ...base, id: "cloud-archived", username: "archived", role: "employee", accountStatus: "archive", isPrimaryAdmin: false },
+    ],
+    sourceToTargetUserIds: {
+      "local-admin": "cloud-admin",
+      "local-employee": "cloud-employee",
+      "local-archived": "cloud-archived",
+    },
+    localPlanningAccessUserIds: ["local-admin", "local-employee", "local-archived"],
+    cloudflarePlanningAccessUserIds: ["cloud-employee"],
+  }));
+  assert.equal(result.complete, true);
+  assert.equal(result.planningAccess.equal, true);
+  assert.deepEqual(result.planningAccess.missingInCloudflare, []);
+  assert.deepEqual(result.planningAccess.extraInCloudflare, []);
+});
+
+test("orphaned local planning access entries make reconciliation incomplete", () => {
+  const result = compareAccountsAndAccess(input({
+    localPlanningAccessUserIds: ["missing-local-user"],
+    cloudflarePlanningAccessUserIds: [],
+  }));
+  assert.equal(result.complete, false);
+  assert.ok(result.issues.some((issue) =>
+    issue.code === "PLANNING_ACCESS_ACCOUNT_MISSING" && issue.id === "missing-local-user"
+  ));
 });
 
 test("supervisor permissions and planning access are compared independently", () => {
