@@ -473,3 +473,87 @@ test("supervisor permission client rejects invalid operation IDs and duplicate p
     globalThis.fetch = originalFetch;
   }
 });
+
+test("user management client reads and validates Cloudflare account records", async () => {
+  let requestUrl = "";
+  const user = {
+    id: "employee-1", username: "employee.one", matricule: "EMP-001",
+    fullName: "Employee One", role: "employee", isPrimaryAdmin: false,
+    accountStatus: "actif",
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    requestUrl = String(input);
+    return new Response(JSON.stringify({ users: [user] }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const result = await cloudflareDataService.getUsers();
+    assert.equal(requestUrl, "/api/users");
+    assert.equal(result[0].id, "employee-1");
+    assert.equal(result[0].accountStatus, "actif");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("user management client sends idempotent create and update requests", async () => {
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const user = {
+    id: "employee-1", username: "employee.one", matricule: "EMP-001",
+    fullName: "Employee One", role: "employee", isPrimaryAdmin: false,
+    accountStatus: "actif",
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ user }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    await cloudflareDataService.createUser("operation-user-create-client-0001", {
+      username: "employee.one",
+      matricule: "EMP-001",
+      fullName: "Employee One",
+      password: "a-long-test-password",
+      role: "employee",
+      profile: { site: "Site A", plannedStart: "08:00", plannedEnd: "17:00" },
+      assignedProjectIds: ["project-1"],
+    });
+    await cloudflareDataService.updateUser("operation-user-update-client-0001", {
+      userId: "employee-1",
+      fullName: "Employee One Updated",
+      accountStatus: "desactive",
+      profile: { site: "Site B" },
+    });
+    assert.deepEqual(requests.map((item) => item.url), ["/api/users", "/api/users/update"]);
+    assert.equal(requests[0].body.operationId, "operation-user-create-client-0001");
+    assert.equal(requests[0].body.fullName, "Employee One");
+    assert.equal(requests[1].body.operationId, "operation-user-update-client-0001");
+    assert.equal(requests[1].body.userId, "employee-1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("user management client rejects invalid IDs and malformed successful responses", async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({ user: { id: "missing-fields" } }), {
+    status: 200, headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.createUser("short", {
+        fullName: "Employee One", password: "a-long-test-password", role: "employee",
+      }),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_operation_id",
+    );
+    await assert.rejects(
+      cloudflareDataService.createUser("operation-user-create-invalid-0001", {
+        fullName: "Employee One", password: "a-long-test-password", role: "employee",
+      }),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_user_response",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
