@@ -130,13 +130,112 @@ function readDynamicRows(
   return rows;
 }
 
+function remapSnapshotUserReferences(
+  snapshot: LocalDataSnapshot,
+  userIds: Readonly<Record<string, string>>,
+): LocalDataSnapshot {
+  const required = (value: unknown): string | null =>
+    typeof value === "string" && userIds[value] ? userIds[value] : null;
+  const optional = (value: unknown): unknown => {
+    if (value === undefined || value === null || value === "") return value;
+    return required(value);
+  };
+  const mapRows = (
+    collection: string,
+    transform: (row: Record<string, unknown>) => Record<string, unknown> | null,
+  ) => {
+    const rows = snapshot[collection];
+    if (!rows) return;
+    const mapped = rows.map((value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? transform(value as Record<string, unknown>)
+        : null
+    );
+    snapshot[collection] = mapped.every((row) => row !== null) ? mapped : undefined;
+  };
+
+  mapRows("schedules", (row) => {
+    const userId = required(row.userId);
+    return userId ? { ...row, userId, id: userId } : null;
+  });
+  for (const collection of ["outing_requests", "activities"] as const) {
+    mapRows(collection, (row) => {
+      const userId = required(row.userId);
+      return userId ? { ...row, userId } : null;
+    });
+  }
+  mapRows("shift_states", (row) => {
+    const userId = required(row.userId);
+    return userId ? { ...row, userId, id: userId } : null;
+  });
+  for (const collection of ["quality_records", "correction_requests"] as const) {
+    mapRows(collection, (row) => {
+      const employeeId = required(row.employeeId);
+      return employeeId ? { ...row, employeeId } : null;
+    });
+  }
+  mapRows("leaves", (row) => {
+    const employeeId = required(row.employeeId);
+    const createdById = required(row.createdById);
+    if (!employeeId || !createdById) return null;
+    const updatedById = optional(row.updatedById);
+    if (updatedById === null) return null;
+    let history = row.history;
+    if (Array.isArray(history)) {
+      const mappedHistory = history.map((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+        const actorId = required((entry as Record<string, unknown>).actorId);
+        return actorId ? { ...(entry as Record<string, unknown>), actorId } : null;
+      });
+      if (mappedHistory.some((entry) => entry === null)) return null;
+      history = mappedHistory;
+    }
+    return { ...row, employeeId, createdById, ...(row.updatedById !== undefined ? { updatedById } : {}), ...(history !== undefined ? { history } : {}) };
+  });
+  mapRows("objectives", (row) => {
+    if (row.scopeType !== "employee") return row;
+    const scopeId = required(row.scopeId);
+    return scopeId ? { ...row, scopeId } : null;
+  });
+  mapRows("teams", (row) => {
+    const supervisorId = optional(row.supervisorId);
+    return supervisorId === null ? null : { ...row, ...(row.supervisorId !== undefined ? { supervisorId } : {}) };
+  });
+  mapRows("projects", (row) => {
+    const mapped: Record<string, unknown> = { ...row };
+    for (const field of ["addedEmployeeIds", "excludedEmployeeIds"] as const) {
+      if (row[field] === undefined) continue;
+      if (!Array.isArray(row[field])) return null;
+      const ids = row[field].map(required);
+      if (ids.some((value) => value === null)) return null;
+      mapped[field] = ids;
+    }
+    if (Array.isArray(row.formVersions)) {
+      const versions = row.formVersions.map((value) => {
+        if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+        const version = value as Record<string, unknown>;
+        if (!("publishedById" in version)) return version;
+        const publishedById = required(version.publishedById);
+        return publishedById ? { ...version, publishedById } : null;
+      });
+      if (versions.some((value) => value === null)) return null;
+      mapped.formVersions = versions;
+    }
+    return mapped;
+  });
+  return snapshot;
+}
+
 /**
  * Produces the local side of a comparison without triggering storage getters.
  * Pass the browser's localStorage explicitly; tests can provide an in-memory
  * implementation. This reads the whole local dataset, so it is suitable only
  * when compared with an admin bootstrap using the same account state.
  */
-export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSnapshot {
+export function readLocalDataSnapshot(
+  storage: LocalStorageReader,
+  sourceToTargetUserIds?: Readonly<Record<string, string>>,
+): LocalDataSnapshot {
   const snapshot: LocalDataSnapshot = {
     admin_config: readAdminConfig(storage),
     schedules: readSchedules(storage),
@@ -173,20 +272,23 @@ export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSna
     }),
   };
 
-  return snapshot;
+  return sourceToTargetUserIds
+    ? remapSnapshotUserReferences(snapshot, sourceToTargetUserIds)
+    : snapshot;
 }
 
 /** Create the local side of the common read-only repository contract. */
 export function createLocalReadOnlyRepository(
   storage: LocalStorageReader,
   enabled = true,
+  sourceToTargetUserIds?: Readonly<Record<string, string>>,
 ): import("./readRepository").ReadRepository<LocalDataSnapshot> {
   return Object.freeze({
     source: "local" as const,
     isEnabled: () => enabled,
     async loadSnapshot(): Promise<LocalDataSnapshot> {
       if (!enabled) throw new Error("Lecture locale désactivée.");
-      return readLocalDataSnapshot(storage);
+      return readLocalDataSnapshot(storage, sourceToTargetUserIds);
     },
   });
 }
