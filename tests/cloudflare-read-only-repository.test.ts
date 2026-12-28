@@ -7,7 +7,7 @@ import {
 
 const snapshot = {
   schemaVersion: 1 as const,
-  actor: { id: "admin-1", fullName: "Admin", role: "admin" as const },
+  actor: { id: "admin-1", fullName: "Admin", role: "admin" as const, isPrimaryAdmin: true },
   permissions: ["view:management_dashboard"],
   canAccessPlanning: true,
   users: [],
