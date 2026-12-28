@@ -196,3 +196,36 @@ export function compareAccountsAndAccess(input: AccountComparisonInput): Account
     issues,
   };
 }
+
+
+/**
+ * Convert the Worker planning-access listing into the explicit non-admin
+ * enabled-user set used by reconciliation. Administrators always have
+ * planning access through their role, so their row-level enabled flag is
+ * intentionally ignored.
+ */
+export function extractEnabledNonAdminPlanningAccessIds(
+  users: readonly JsonObject[],
+): { userIds: string[]; issues: ReconciliationIssue[] } {
+  const issues: ReconciliationIssue[] = [];
+  const userIds: string[] = [];
+  const seen = new Set<string>();
+  const roles = new Set(["admin", "manager", "supervisor", "employee"]);
+
+  for (const user of users) {
+    if (!isObject(user) || typeof user.id !== "string" || !user.id.trim() ||
+        typeof user.role !== "string" || !roles.has(user.role) ||
+        typeof user.enabled !== "boolean") {
+      issues.push({ code: "INVALID_PLANNING_ACCESS_USER" });
+      continue;
+    }
+    if (seen.has(user.id)) {
+      issues.push({ code: "DUPLICATE_PLANNING_ACCESS_USER", id: user.id });
+      continue;
+    }
+    seen.add(user.id);
+    if (user.role !== "admin" && user.enabled) userIds.push(user.id);
+  }
+
+  return { userIds: userIds.sort(), issues };
+}
