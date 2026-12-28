@@ -34,6 +34,35 @@ export interface CloudflareDataMutationResult {
   updatedAt: string | null;
 }
 
+export interface CloudflareManagedUser extends CloudflareAuthUser {
+  accountStatus: "actif" | "desactive" | "archive";
+  updatedAt?: string;
+}
+
+export interface CloudflareCreateUserInput {
+  username?: string;
+  matricule?: string;
+  fullName: string;
+  email?: string;
+  password: string;
+  role: "admin" | "manager" | "supervisor" | "employee";
+  profile?: Record<string, unknown>;
+  assignedProjectIds?: string[];
+}
+
+export interface CloudflareUpdateUserInput {
+  userId: string;
+  username?: string;
+  matricule?: string;
+  email?: string;
+  fullName?: string;
+  role?: "admin" | "manager" | "supervisor" | "employee";
+  accountStatus?: "actif" | "desactive" | "archive";
+  password?: string;
+  profile?: Record<string, unknown>;
+  assignedProjectIds?: string[];
+}
+
 export interface CloudflareExcelImportRow {
   rowNumber?: number;
   fullName: string;
@@ -213,6 +242,16 @@ async function postAction(
   return result as CloudflareActionResponse;
 }
 
+function isManagedUser(value: unknown): value is CloudflareManagedUser {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const user = value as Record<string, unknown>;
+  return typeof user.id === "string" && user.id.trim().length > 0 &&
+    typeof user.fullName === "string" && user.fullName.trim().length > 0 &&
+    ["admin", "manager", "supervisor", "employee"].includes(String(user.role)) &&
+    typeof user.isPrimaryAdmin === "boolean" &&
+    ["actif", "desactive", "archive"].includes(String(user.accountStatus));
+}
+
 function isExcelImportResponse(value: unknown): value is CloudflareExcelImportResponse {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const result = value as Record<string, unknown>;
@@ -257,6 +296,43 @@ export const cloudflareDataService = {
       throw new CloudflareDataError("La réponse de synchronisation est invalide.", 502, "invalid_bootstrap_response");
     }
     return result;
+  },
+
+  async getUsers(): Promise<CloudflareManagedUser[]> {
+    const result = await requestJson<unknown>("/users");
+    if (!result || typeof result !== "object" || Array.isArray(result) ||
+        !Array.isArray((result as Record<string, unknown>).users) ||
+        !((result as Record<string, unknown>).users as unknown[]).every(isManagedUser)) {
+      throw new CloudflareDataError("La réponse des comptes est invalide.", 502, "invalid_users_response");
+    }
+    return (result as { users: CloudflareManagedUser[] }).users;
+  },
+
+  async createUser(operationId: string, input: CloudflareCreateUserInput): Promise<CloudflareManagedUser> {
+    if (!/^[A-Za-z0-9._:-]{16,128}$/.test(operationId)) {
+      throw new CloudflareDataError("L’identifiant de reprise est invalide.", 400, "invalid_operation_id");
+    }
+    const result = await postJson<unknown>("/users", { ...input, operationId });
+    if (!result || typeof result !== "object" || Array.isArray(result) ||
+        !isManagedUser((result as Record<string, unknown>).user)) {
+      throw new CloudflareDataError("La réponse de création du compte est invalide.", 502, "invalid_user_response");
+    }
+    return (result as { user: CloudflareManagedUser }).user;
+  },
+
+  async updateUser(operationId: string, input: CloudflareUpdateUserInput): Promise<CloudflareManagedUser> {
+    if (!/^[A-Za-z0-9._:-]{16,128}$/.test(operationId)) {
+      throw new CloudflareDataError("L’identifiant de reprise est invalide.", 400, "invalid_operation_id");
+    }
+    if (!input.userId.trim()) {
+      throw new CloudflareDataError("Le compte cible est invalide.", 400, "invalid_user_id");
+    }
+    const result = await postJson<unknown>("/users/update", { ...input, operationId });
+    if (!result || typeof result !== "object" || Array.isArray(result) ||
+        !isManagedUser((result as Record<string, unknown>).user)) {
+      throw new CloudflareDataError("La réponse de mise à jour du compte est invalide.", 502, "invalid_user_response");
+    }
+    return (result as { user: CloudflareManagedUser }).user;
   },
 
   async getSupervisorPermissions(): Promise<{ allowedOptions: string[]; enabled: string[] }> {
