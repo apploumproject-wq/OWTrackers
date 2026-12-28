@@ -158,7 +158,7 @@ Le comparateur est testé indépendamment. Il n'est pas encore branché à l'int
 
 Le module pur `src/services/accountAccessComparison.ts` ajoute une comparaison en lecture seule des comptes et des droits, distincte de la comparaison des vingt collections métier.
 
-- Les comptes locaux sont rapprochés des comptes Cloudflare avec la table explicite ancien ID → nouvel ID. Les identifiants ne sont jamais devinés.
+- Les comptes locaux sont rapprochés des comptes Cloudflare avec la table explicite ancien ID → nouvel ID. Les identifiants ne sont jamais devinés ; les références utilisateur `supervisorId` du profil sont également remappées avant comparaison, et une référence superviseur non résolue rend la réconciliation incomplète.
 - Les champs comparés sont limités aux informations de compte et au profil métier : identifiant de connexion, matricule, e-mail, nom, rôle, statut, indicateur d'administrateur principal, équipe/superviseur, site, horaires, jours de repos, objectif quotidien et affectations de projets.
 - Les mots de passe, hashes, sessions, jetons et secrets sont exclus de la projection et des résultats. Le comparateur ne les lit pas et ne les retourne jamais.
 - Les comptes actifs, désactivés et archivés doivent être comparés depuis la liste complète `GET /api/users` (route client `cloudflareDataService.getUsers()`). Le bootstrap `users` n'est pas une source suffisante : il ne renvoie volontairement que les comptes actifs visibles dans le périmètre de l'acteur.
