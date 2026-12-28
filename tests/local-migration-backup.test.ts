@@ -117,6 +117,7 @@ test("exports historical seeded defaults without writing to localStorage", () =>
       afternoonBreakMinutes: 20,
       lateToleranceMinutes: 5,
     });
+    assert.equal(backup.summary.recordCount, 42);
     assert.equal(backup.summary.recordCount, validateLocalMigrationBackup(backup).recordCount);
     assert.equal(storage.length, 1);
   } finally {
