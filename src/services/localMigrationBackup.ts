@@ -7,6 +7,7 @@
  * The resulting file is sensitive and must be stored securely.
  */
 
+import { BASE_ROLE_PERMISSIONS, CONFIGURABLE_SUPERVISOR_PERMISSIONS } from "../core/permissions";
 import {
   INITIAL_ADMIN_CONFIG,
   INITIAL_COMPANIES,
@@ -50,6 +51,9 @@ const DEFAULT_BACKUP_VALUES: Record<string, unknown> = {
   owtrackers_company_task_map_v1: INITIAL_COMPANY_TASK_MAP,
   owtrackers_accounts_v2: [],
   owtrackers_teams_v2: [],
+  owtrackers_supervisor_perms_v1: BASE_ROLE_PERMISSIONS.supervisor.filter((permission) =>
+    CONFIGURABLE_SUPERVISOR_PERMISSIONS.includes(permission)
+  ),
   owtrackers_ref_times_v1: INITIAL_REFERENCE_TIMES,
   owtrackers_objectives_v2: [],
   owtrackers_qc_criteria_v1: INITIAL_QUALITY_CRITERIA,
