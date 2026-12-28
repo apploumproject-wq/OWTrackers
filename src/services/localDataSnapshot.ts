@@ -78,7 +78,7 @@ function readCompanyTaskMap(storage: LocalStorageReader): unknown[] | undefined 
     Boolean(companyId) && Array.isArray(taskIds) &&
     taskIds.every((taskId) => typeof taskId === "string" && taskId.length > 0)
   )) return undefined;
-  return entries.map(([companyId, taskIds]) => ({ id: companyId, companyId, taskIds }));
+  return entries.map(([companyId, taskIds]) => ({ id: companyId, taskIds }));
 }
 
 function readPlanningDayCounts(storage: LocalStorageReader): unknown[] | undefined {
