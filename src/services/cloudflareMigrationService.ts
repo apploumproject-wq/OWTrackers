@@ -128,6 +128,8 @@ function migrationErrorMessage(code: string): string {
   if (code === "source_digest_mismatch") return "Le fichier sélectionné n'est pas exactement celui qui a été prévisualisé.";
   if (code === "migration_state_manifest_mismatch") return "L’état de migration sur le serveur ne correspond plus à la sauvegarde sélectionnée.";
   if (code === "migration_state_conflict") return "Les métadonnées du lot sont incohérentes. L’import est bloqué pour protéger les données.";
+  if (code === "migration_destination_conflict") return "Certaines données existent déjà dans Cloudflare. Aucun enregistrement n’a été importé et le lot a été libéré ; vérifiez les éléments en conflit avant de recommencer.";
+  if (code === "migration_destination_preflight_failed") return "Le contrôle préalable de Cloudflare a échoué. Aucun enregistrement n’a été importé et le lot a été libéré ; vous pouvez réessayer après vérification.";
   if (code === "migration_not_rollbackable") return "Ce lot n’est pas dans un état permettant un retour arrière.";
   return code;
 }
