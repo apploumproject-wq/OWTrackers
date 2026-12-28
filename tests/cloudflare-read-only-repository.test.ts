@@ -23,6 +23,7 @@ test("Cloudflare repository is disabled by default and does not call the API", a
       return snapshot;
     },
   });
+  assert.equal(repository.source, "cloudflare");
   assert.equal(repository.isEnabled(), false);
   await assert.rejects(
     repository.loadSnapshot(),
@@ -40,6 +41,7 @@ test("enabled Cloudflare repository exposes the read-only bootstrap snapshot", a
       return snapshot;
     },
   }, true);
+  assert.equal(repository.source, "cloudflare");
   assert.equal(repository.isEnabled(), true);
   assert.deepEqual(await repository.loadSnapshot(), snapshot);
   assert.equal(calls, 1);
