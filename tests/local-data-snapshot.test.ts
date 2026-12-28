@@ -82,6 +82,13 @@ test("singleton, schedules and planning aggregate use Cloudflare canonical IDs",
   assert.deepEqual(snapshot.planning_day_counts, [{ id: "2026-12-28", count: 12 }]);
 });
 
+test("malformed admin configuration stays incomplete instead of being compared as valid", () => {
+  const snapshot = readLocalDataSnapshot(new MemoryStorage({
+    owtrackers_admin_config_v1: JSON.stringify({ morningBreakMinutes: 20 }),
+  }));
+  assert.equal(snapshot.admin_config, undefined);
+});
+
 test("schedule rows use userId as the stable record ID", () => {
   const snapshot = readLocalDataSnapshot(new MemoryStorage({
     owtrackers_schedules_v2: JSON.stringify([{ userId: "user-7", plannedStart: "08:00" }]),
