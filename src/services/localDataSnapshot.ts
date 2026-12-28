@@ -47,11 +47,19 @@ function readJson(storage: LocalStorageReader, key: string): unknown | undefined
 }
 
 function readArray(storage: LocalStorageReader, key: string): unknown[] | undefined {
-  const value = readJson(storage, key);
-  return Array.isArray(value) ? value : undefined;
+  const raw = storage.getItem(key);
+  if (raw === null) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function readAdminConfig(storage: LocalStorageReader): unknown[] | undefined {
+  const raw = storage.getItem(KEYS.adminConfig);
+  if (raw === null) return [];
   const value = readJson(storage, KEYS.adminConfig);
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   return [{ ...(value as Record<string, unknown>), id: "__global__" }];
@@ -71,6 +79,8 @@ function readSchedules(storage: LocalStorageReader): unknown[] | undefined {
 }
 
 function readCompanyTaskMap(storage: LocalStorageReader): unknown[] | undefined {
+  const raw = storage.getItem(KEYS.companyTaskMap);
+  if (raw === null) return [];
   const value = readJson(storage, KEYS.companyTaskMap);
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const entries = Object.entries(value as Record<string, unknown>);
@@ -82,6 +92,8 @@ function readCompanyTaskMap(storage: LocalStorageReader): unknown[] | undefined 
 }
 
 function readPlanningDayCounts(storage: LocalStorageReader): unknown[] | undefined {
+  const raw = storage.getItem(KEYS.planningDayCounts);
+  if (raw === null) return [];
   const value = readJson(storage, KEYS.planningDayCounts);
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const entries = Object.entries(value as Record<string, unknown>);
@@ -102,7 +114,7 @@ function readDynamicRows(
     const key = storage.key(index);
     if (key?.startsWith(prefix)) keys.push(key);
   }
-  if (keys.length === 0) return undefined;
+  if (keys.length === 0) return [];
 
   const rows: unknown[] = [];
   for (const key of keys.sort()) {
@@ -153,7 +165,9 @@ export function readLocalDataSnapshot(storage: LocalStorageReader): LocalDataSna
     activities: readDynamicRows(storage, KEYS.activitiesPrefix, (value, ownerId) => {
       if (!Array.isArray(value)) return null;
       return value.every((row) => row && typeof row === "object" &&
-        !Array.isArray(row) && typeof (row as Record<string, unknown>).id === "string")
+        !Array.isArray(row) &&
+        typeof (row as Record<string, unknown>).id === "string" &&
+        (row as Record<string, unknown>).userId === ownerId)
         ? value
         : null;
     }),
