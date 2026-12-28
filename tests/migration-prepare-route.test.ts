@@ -10,6 +10,30 @@ const actor = {
   email_normalized: "admin@example.test", full_name: "Cloud Admin", role: "admin",
   account_status: "actif", is_primary_admin: 1, password_hash: "private", profile_json: "{}",
 };
+const emptyStaticEntries = {
+  owtrackers_admin_config_v1: { lunchBreakMinutes: 60 },
+  owtrackers_schedules_v2: [],
+  owtrackers_outing_requests_v2: [],
+  owtrackers_companies_v1: [],
+  owtrackers_tasks_v1: [],
+  owtrackers_company_task_map_v1: {},
+  owtrackers_accounts_v2: [],
+  owtrackers_teams_v2: [],
+  owtrackers_supervisor_perms_v1: [],
+  owtrackers_ref_times_v1: [],
+  owtrackers_objectives_v2: [],
+  owtrackers_qc_criteria_v1: [],
+  owtrackers_qc_records_v2: [],
+  owtrackers_correction_requests_v2: [],
+  owtrackers_audit_logs_v2: [],
+  owtrackers_projects_v1: [],
+  owtrackers_form_templates_v1: [],
+  owtrackers_leaves_v1: [],
+  owtrackers_planning_manual_rows_v1: [],
+  owtrackers_planning_day_counts_v1: {},
+  owtrackers_planning_access_users_v1: [],
+};
+
 const destinationUsers = [
   { id: "cloud-admin", username: "cloudadmin", matricule: null, email: "admin@example.test", role: "admin", is_primary_admin: 1 },
   { id: "cloud-agent", username: "agent.one", matricule: "AG-001", email: "one@example.test", role: "employee", is_primary_admin: 0 },
@@ -21,6 +45,7 @@ const backup = {
   createdAt: "2026-12-24T10:00:00.000Z",
   sourceOrigin: "https://old-owtrackers.example",
   entries: {
+    ...emptyStaticEntries,
     owtrackers_accounts_v2: [
       { id: "local-admin", username: "oldadmin", email: "oldadmin@example.test", fullName: "Old Admin", role: "admin", isPrimaryAdmin: true, passwordHash: "a".repeat(32) + "$" + "b".repeat(64) },
       { id: "local-agent", username: "agent.one", matricule: "AG-001", email: "one@example.test", fullName: "Agent One", role: "employee", isPrimaryAdmin: false, passwordHash: "c".repeat(32) + "$" + "d".repeat(64) },
@@ -28,7 +53,7 @@ const backup = {
     owtrackers_teams_v2: [{ id: "team-1", name: "Team 1", supervisorId: "local-admin" }],
     owtrackers_schedules_v2: [{ id: "schedule-1", userId: "local-agent", teamId: "team-1" }],
   },
-  summary: { keyCount: 3, recordCount: 4, jsonBytes: 1000 },
+  summary: { keyCount: 21, recordCount: 5, jsonBytes: 1000 },
 };
 const digest = createHash("sha256").update(JSON.stringify(backup)).digest("hex");
 
