@@ -18,7 +18,9 @@ test("absent access keys reproduce the legacy getter defaults without writing", 
   const result = readLocalAccessSnapshot(storage);
   assert.deepEqual(
     result.supervisorPermissions,
-    BASE_ROLE_PERMISSIONS.supervisor.filter((permission) => CONFIGURABLE_SUPERVISOR_PERMISSIONS.includes(permission))
+    BASE_ROLE_PERMISSIONS.supervisor
+      .filter((permission) => CONFIGURABLE_SUPERVISOR_PERMISSIONS.includes(permission))
+      .sort()
   );
   assert.deepEqual(result.planningAccessUserIds, []);
   assert.deepEqual(result.issues, []);
@@ -32,7 +34,9 @@ test("legacy stored supervisor defaults are projected to Worker-configurable per
   const result = readLocalAccessSnapshot(storage);
   assert.deepEqual(
     result.supervisorPermissions,
-    BASE_ROLE_PERMISSIONS.supervisor.filter((permission) => CONFIGURABLE_SUPERVISOR_PERMISSIONS.includes(permission))
+    BASE_ROLE_PERMISSIONS.supervisor
+      .filter((permission) => CONFIGURABLE_SUPERVISOR_PERMISSIONS.includes(permission))
+      .sort()
   );
   assert.deepEqual(result.issues, []);
 });
