@@ -7,6 +7,16 @@
  * The resulting file is sensitive and must be stored securely.
  */
 
+import {
+  INITIAL_ADMIN_CONFIG,
+  INITIAL_COMPANIES,
+  INITIAL_COMPANY_TASK_MAP,
+  INITIAL_FORM_TEMPLATES,
+  INITIAL_QUALITY_CRITERIA,
+  INITIAL_REFERENCE_TIMES,
+  INITIAL_TASKS,
+} from "../data/mockData";
+
 const STATIC_DATA_KEYS = [
   "owtrackers_admin_config_v1",
   "owtrackers_schedules_v2",
@@ -30,6 +40,29 @@ const STATIC_DATA_KEYS = [
   "owtrackers_planning_day_counts_v1",
   "owtrackers_planning_access_users_v1",
 ] as const;
+
+const DEFAULT_BACKUP_VALUES: Record<string, unknown> = {
+  owtrackers_admin_config_v1: INITIAL_ADMIN_CONFIG,
+  owtrackers_schedules_v2: [],
+  owtrackers_outing_requests_v2: [],
+  owtrackers_companies_v1: INITIAL_COMPANIES,
+  owtrackers_tasks_v1: INITIAL_TASKS,
+  owtrackers_company_task_map_v1: INITIAL_COMPANY_TASK_MAP,
+  owtrackers_accounts_v2: [],
+  owtrackers_teams_v2: [],
+  owtrackers_ref_times_v1: INITIAL_REFERENCE_TIMES,
+  owtrackers_objectives_v2: [],
+  owtrackers_qc_criteria_v1: INITIAL_QUALITY_CRITERIA,
+  owtrackers_qc_records_v2: [],
+  owtrackers_correction_requests_v2: [],
+  owtrackers_audit_logs_v2: [],
+  owtrackers_projects_v1: [],
+  owtrackers_form_templates_v1: INITIAL_FORM_TEMPLATES,
+  owtrackers_leaves_v1: [],
+  owtrackers_planning_manual_rows_v1: [],
+  owtrackers_planning_day_counts_v1: {},
+  owtrackers_planning_access_users_v1: [],
+};
 
 const DATA_KEY_PREFIXES = [
   "owtrackers_shift_v2_",
@@ -82,7 +115,10 @@ export function createLocalMigrationBackup(): LocalMigrationBackupV1 {
 
   for (const key of keys) {
     const raw = window.localStorage.getItem(key);
-    if (raw === null) continue;
+    if (raw === null) {
+      if (key in DEFAULT_BACKUP_VALUES) entries[key] = DEFAULT_BACKUP_VALUES[key];
+      continue;
+    }
     try {
       entries[key] = JSON.parse(raw) as unknown;
     } catch {
