@@ -557,3 +557,50 @@ test("user management client rejects invalid IDs and malformed successful respon
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("planning access client reads the complete active-user access list", async () => {
+  let requestUrl = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input);
+    assert.equal(init?.method, "GET");
+    assert.equal(init?.credentials, "same-origin");
+    return new Response(JSON.stringify({ users: [
+      { id: "manager-1", fullName: "Manager One", role: "manager", enabled: true },
+      { id: "employee-1", fullName: "Employee One", role: "employee", enabled: false },
+    ] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const users = await cloudflareDataService.getPlanningAccess();
+    assert.equal(requestUrl, "/api/access/planning");
+    assert.deepEqual(users.map((user) => [user.id, user.enabled]), [
+      ["manager-1", true], ["employee-1", false],
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("planning access client rejects malformed rows and duplicate user IDs", async () => {
+  for (const payload of [
+    { users: [{ id: "employee-1", fullName: "Employee", role: "employee", enabled: "yes" }] },
+    { users: [
+      { id: "employee-1", fullName: "Employee", role: "employee", enabled: true },
+      { id: "employee-1", fullName: "Employee Duplicate", role: "employee", enabled: false },
+    ] },
+  ]) {
+    globalThis.fetch = (async () => new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as typeof fetch;
+    try {
+      await assert.rejects(
+        cloudflareDataService.getPlanningAccess(),
+        (error: unknown) => error instanceof CloudflareDataError &&
+          error.code === "invalid_planning_access_response" && error.status === 502,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+});
