@@ -97,8 +97,9 @@ Les clés de thème ne sont pas des données métier et peuvent rester locales. 
 Le module `src/services/localDataSnapshot.ts` lit explicitement les clés localStorage existantes sans appeler les getters métier de `storageService` : il ne déclenche donc pas leurs initialisations ni leurs écritures implicites. Il transforme les tableaux locaux et les clés dynamiques d'activités/états de shift en instantané normalisé.
 
 - Les activités et états de shift sont rassemblés depuis leurs clés par utilisateur ; l'identifiant utilisateur sert d'identifiant stable à l'état de shift.
+- Les horaires utilisent `userId` comme identifiant stable ; la configuration singleton utilise l'identifiant D1 confirmé `__global__` ; les compteurs de planning (map locale date→nombre) sont convertis en lignes `{id: date, count}`, comme les enregistrements D1.
+- Les correspondances société-tâches sont converties en lignes avec `id` et `companyId` identiques ; les valeurs non conformes sont déclarées incomplètes.
 - Une clé absente, illisible ou de structure incorrecte reste `undefined`, donc le comparateur la marque incomplète au lieu de supposer une collection vide.
-- Les clés d'administration singleton et le compteur journalier de planning restent volontairement non comparés : leurs identifiants/structures canoniques côté D1 doivent être confirmés avant rapprochement.
 - Le mapping local est en lecture seule et reçoit une interface Storage injectée ; il ne dépend pas directement de `window`, ce qui permet des tests isolés.
 - Les données locales sont globales. L'instantané ne doit être comparé qu'à un bootstrap Cloudflare admin/manager du même état de données. Aucun filtrage local par rôle non-admin n'est encore appliqué.
 
