@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createLocalMigrationBackup,
+  parseLocalMigrationBackup,
   validateLocalMigrationBackup,
   type LocalMigrationBackupV1,
 } from "../src/services/localMigrationBackup";
@@ -27,6 +28,14 @@ function makeBackup(adminConfig: unknown): LocalMigrationBackupV1 {
     summary: { keyCount: Object.keys(entries).length, recordCount: 1, jsonBytes: 100 },
   };
 }
+
+test("rejects a version 1 backup with missing static data sections", () => {
+  const incomplete = makeBackup({ lunchBreakMinutes: 60 });
+  assert.throws(
+    () => parseLocalMigrationBackup(JSON.stringify(incomplete)),
+    /Sauvegarde incomplète/,
+  );
+});
 
 test("validates the legacy admin configuration sentinel", () => {
   const report = validateLocalMigrationBackup(makeBackup({
