@@ -461,7 +461,55 @@ export function CloudflareMigrationPanel() {
                       Contrôles à examiner : {reconciliation.accessIssues.length + reconciliation.planningIssues.length + reconciliation.accounts.issues.length}.
                     </div>
                   )}
-                  <p className="text-[10px] text-slate-500 dark:text-[#C8C2D0]">Aucun contenu de message, mot de passe, hash ou jeton n'est affiché par ce rapport.</p>
+                  {reconciliation.data.collections.some((item) => item.status !== "matched") && (
+                    <div className="space-y-1.5 text-[11px]">
+                      <div className="font-semibold text-slate-800 dark:text-white">Détails des écarts de données</div>
+                      {reconciliation.data.collections.filter((item) => item.status !== "matched").map((item) => {
+                        const details = [
+                          ...item.missingRemoteIds.map((id) => "Absent de Cloudflare : " + id),
+                          ...item.missingLocalIds.map((id) => "Absent du local : " + id),
+                          ...item.mismatchedIds.map((id) => "Contenu différent : " + id),
+                          ...item.duplicateLocalIds.map((id) => "ID local en double : " + id),
+                          ...item.duplicateRemoteIds.map((id) => "ID Cloudflare en double : " + id),
+                        ];
+                        return (
+                          <div key={item.collection} className="rounded bg-slate-50 dark:bg-[#211E27] p-2">
+                            <div className="font-mono font-semibold">{item.collection} · {item.status}</div>
+                            {details.length > 0 ? (
+                              <ul className="list-disc pl-4 mt-1">
+                                {details.slice(0, 10).map((detail, index) => <li key={index} className="break-all">{detail}</li>)}
+                              </ul>
+                            ) : <div className="mt-1">Rubrique ou enregistrements incomplets (local : {item.localCount ?? "—"}, Cloudflare : {item.remoteCount ?? "—"}).</div>}
+                            {details.length > 10 && <div className="mt-1">… et {details.length - 10} autre(s) écart(s).</div>}
+                            {(item.unkeyedLocalCount > 0 || item.unkeyedRemoteCount > 0) && <div>Enregistrements sans ID — local : {item.unkeyedLocalCount}, Cloudflare : {item.unkeyedRemoteCount}.</div>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {(reconciliation.accounts.accounts.missingInCloudflare.length > 0 ||
+                    reconciliation.accounts.accounts.extraInCloudflare.length > 0 ||
+                    reconciliation.accounts.accounts.different.length > 0 ||
+                    reconciliation.accounts.supervisorPermissions.missingInCloudflare.length > 0 ||
+                    reconciliation.accounts.supervisorPermissions.extraInCloudflare.length > 0 ||
+                    reconciliation.accounts.planningAccess.missingInCloudflare.length > 0 ||
+                    reconciliation.accounts.planningAccess.extraInCloudflare.length > 0 ||
+                    reconciliation.accounts.issues.length > 0 ||
+                    reconciliation.accessIssues.length > 0 ||
+                    reconciliation.planningIssues.length > 0) && (
+                    <div className="space-y-1.5 text-[11px]">
+                      <div className="font-semibold text-slate-800 dark:text-white">Détails des comptes et accès</div>
+                      {reconciliation.accounts.accounts.missingInCloudflare.slice(0, 10).map((id) => <div key={"missing-account-" + id}>Compte absent de Cloudflare : <span className="font-mono">{id}</span></div>)}
+                      {reconciliation.accounts.accounts.extraInCloudflare.slice(0, 10).map((id) => <div key={"extra-account-" + id}>Compte supplémentaire dans Cloudflare : <span className="font-mono">{id}</span></div>)}
+                      {reconciliation.accounts.accounts.different.slice(0, 10).map((item) => <div key={"different-account-" + item.id}>Compte <span className="font-mono">{item.id}</span> — champs différents : {item.fields.join(", ")}</div>)}
+                      {reconciliation.accounts.supervisorPermissions.missingInCloudflare.map((id) => <div key={"missing-permission-" + id}>Permission superviseur absente de Cloudflare : {id}</div>)}
+                      {reconciliation.accounts.supervisorPermissions.extraInCloudflare.map((id) => <div key={"extra-permission-" + id}>Permission superviseur supplémentaire dans Cloudflare : {id}</div>)}
+                      {reconciliation.accounts.planningAccess.missingInCloudflare.map((id) => <div key={"missing-planning-" + id}>Accès Planning absent de Cloudflare : <span className="font-mono">{id}</span></div>)}
+                      {reconciliation.accounts.planningAccess.extraInCloudflare.map((id) => <div key={"extra-planning-" + id}>Accès Planning supplémentaire dans Cloudflare : <span className="font-mono">{id}</span></div>)}
+                      {[...reconciliation.accounts.issues, ...reconciliation.accessIssues, ...reconciliation.planningIssues].slice(0, 20).map((issue, index) => <div key={"issue-" + index}>{issue.code}{issue.id ? " · " + issue.id : ""}{issue.field ? " · " + issue.field : ""}</div>)}
+                    </div>
+                  )}
+                  <p className="text-[10px] text-slate-500 dark:text-[#C8C2D0]">Le rapport n'affiche que des identifiants et des noms de champs en écart, jamais les valeurs métier, les mots de passe, hashes ou jetons.</p>
                 </div>
               )}
             </>
