@@ -154,13 +154,10 @@ export function compareSnapshots(input: SnapshotComparisonInput): SnapshotCompar
 export function compareLocalSnapshotToBootstrap(
   local: Record<string, unknown[] | undefined>,
   bootstrap: CloudflareBootstrapSnapshot,
+  collections: string[] = [...DEFAULT_COLLECTIONS],
 ): SnapshotComparison {
   if (bootstrap.schemaVersion !== 1 || !bootstrap.data || typeof bootstrap.data !== "object") {
-    return compareSnapshots({ local: {}, remote: {}, collections: [...DEFAULT_COLLECTIONS] });
+    return compareSnapshots({ local: {}, remote: {}, collections });
   }
-  return compareSnapshots({
-    local,
-    remote: bootstrap.data,
-    collections: [...DEFAULT_COLLECTIONS],
-  });
+  return compareSnapshots({ local, remote: bootstrap.data, collections });
 }
