@@ -767,7 +767,7 @@ export default {
         // The write lock is active now, so no ordinary mutation can race this
         // insert-only destination check. Release an untouched batch immediately
         // if any target key already exists; never leave a failed blocking lock.
-        let destinationConflicts;
+        let destinationConflicts: Awaited<ReturnType<typeof findMigrationDestinationConflicts>>;
         try {
           destinationConflicts = await findMigrationDestinationConflicts(env.DB, plan);
         } catch {
