@@ -767,7 +767,37 @@ export default {
         // The write lock is active now, so no ordinary mutation can race this
         // insert-only destination check. Release an untouched batch immediately
         // if any target key already exists; never leave a failed blocking lock.
-        const destinationConflicts = await findMigrationDestinationConflicts(env.DB, plan);
+        let destinationConflicts;
+        try {
+          destinationConflicts = await findMigrationDestinationConflicts(env.DB, plan);
+        } catch {
+          const releasedAt = new Date().toISOString();
+          const releaseResults = await env.DB.batch([
+            env.DB.prepare(
+              "UPDATE migration_batches SET status = 'rolled_back' WHERE id = ? AND status = 'running'"
+            ).bind(batchId),
+            env.DB.prepare(
+              "INSERT INTO audit_logs (id, actor_user_id, action, target_type, target_id, after_json, created_at) SELECT ?, ?, 'migration.preflight_failed', 'migration_batch', ?, ?, ? WHERE EXISTS (SELECT 1 FROM migration_batches WHERE id = ? AND status = 'rolled_back')"
+            ).bind(
+              "aud_" + batchId.slice(0, 32), actor.id, batchId,
+              JSON.stringify({ status: "rolled_back", reason: "DESTINATION_PREFLIGHT_QUERY_FAILED", writesPerformed: false }),
+              releasedAt, batchId,
+            ),
+          ]);
+          if (releaseResults.some((result) => Boolean(result && typeof result === "object" &&
+              "success" in result && (result as { success?: unknown }).success === false))) {
+            throw new Error("MIGRATION_PREFLIGHT_RELEASE_FAILED");
+          }
+          const released = await env.DB.prepare(
+            "SELECT status FROM migration_batches WHERE id = ?"
+          ).bind(batchId).first<{ status: string }>();
+          if (released?.status !== "rolled_back") throw new Error("MIGRATION_PREFLIGHT_RELEASE_FAILED");
+          return json({
+            error: "migration_destination_preflight_failed",
+            status: "rolled_back",
+            writesPerformed: false,
+          }, 503);
+        }
         if (destinationConflicts.length) {
           const releasedAt = new Date().toISOString();
           const releaseResults = await env.DB.batch([
