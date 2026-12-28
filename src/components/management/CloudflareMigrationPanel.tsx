@@ -8,6 +8,10 @@ import {
   type CloudflareMigrationProgress,
 } from "../../services/cloudflareMigrationService";
 import {
+  reconcileMigrationBackup,
+  type MigrationBackupReconciliation,
+} from "../../services/cloudflareReconciliationService";
+import {
   parseLocalMigrationBackup,
   validateLocalMigrationBackup,
   type LocalMigrationBackupV1,
@@ -32,6 +36,9 @@ export function CloudflareMigrationPanel() {
   const [batchId, setBatchId] = useState("");
   const [batchStatus, setBatchStatus] = useState("");
   const [progress, setProgress] = useState<CloudflareMigrationProgress | null>(null);
+  const [batchUserMapping, setBatchUserMapping] = useState<Record<string, string> | null>(null);
+  const [reconciliation, setReconciliation] = useState<MigrationBackupReconciliation | null>(null);
+  const [reconciling, setReconciling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -110,6 +117,8 @@ export function CloudflareMigrationPanel() {
       setBatchId("");
       setBatchStatus("");
       setProgress(null);
+      setBatchUserMapping(null);
+      setReconciliation(null);
       setBackup(null);
       setLocalReport(null);
       setPreview(null);
@@ -134,6 +143,8 @@ export function CloudflareMigrationPanel() {
     setBatchId("");
     setBatchStatus("");
     setProgress(null);
+    setBatchUserMapping(null);
+    setReconciliation(null);
     setConfirmPrimaryAdmin(false);
     if (!file) return;
     if (file.size > 49 * 1024 * 1024) {
@@ -173,6 +184,8 @@ export function CloudflareMigrationPanel() {
     setError("");
     setNotice("");
     setBatchStatus("running");
+    setBatchUserMapping(null);
+    setReconciliation(null);
     let acquiredBatchId = "";
     try {
       const result = await cloudflareMigrationService.importBackup(
@@ -187,6 +200,7 @@ export function CloudflareMigrationPanel() {
           acquiredBatchId = batch.batchId;
           setBatchId(batch.batchId);
           setBatchStatus(batch.status);
+          setBatchUserMapping({ ...batch.userMapping });
         },
       );
       setBatchId(result.batchId);
@@ -214,11 +228,32 @@ export function CloudflareMigrationPanel() {
     try {
       const result = await cloudflareMigrationService.rollbackBackup(batchId, backup, preview.digest, true);
       setBatchStatus("rolled_back");
+      setReconciliation(null);
       setNotice(result.alreadyRolledBack ? "Ce lot avait déjà été annulé." : "Retour arrière terminé. Les données locales n'ont pas été modifiées.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Le retour arrière a été refusé ou a échoué.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleReconcile = async () => {
+    if (!backup || !batchUserMapping || batchStatus !== "completed" || reconciling || busy) return;
+    setReconciling(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await reconcileMigrationBackup(backup, batchUserMapping);
+      setReconciliation(result);
+      setNotice(result.status === "matched"
+        ? "Comparaison terminée : les données locales et Cloudflare correspondent."
+        : result.status === "different"
+          ? "Comparaison terminée : des différences ont été détectées. Aucune donnée n'a été modifiée."
+          : "Comparaison incomplète : certaines données ou correspondances doivent être vérifiées.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossible de comparer la sauvegarde à Cloudflare.");
+    } finally {
+      setReconciling(false);
     }
   };
 
@@ -243,7 +278,7 @@ export function CloudflareMigrationPanel() {
           </p>
         </div>
         {cloudUser && (
-          <button type="button" disabled={busy} onClick={handleLogout} className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 dark:border-[#51495E] rounded-lg text-xs font-semibold text-slate-700 dark:text-white disabled:opacity-50">
+          <button type="button" disabled={busy || reconciling} onClick={handleLogout} className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 dark:border-[#51495E] rounded-lg text-xs font-semibold text-slate-700 dark:text-white disabled:opacity-50">
             <LogOut className="w-3.5 h-3.5" /> Déconnexion
           </button>
         )}
@@ -298,7 +333,7 @@ export function CloudflareMigrationPanel() {
               <div className="space-y-2">
                 <label className="inline-flex items-center gap-2 px-4 py-2 border border-slate-300 dark:border-[#51495E] rounded-lg text-xs font-semibold text-slate-700 dark:text-white cursor-pointer hover:bg-slate-50 dark:hover:bg-[#211E27]">
                   <UploadCloud className="w-4 h-4" /> Choisir la sauvegarde JSON
-                  <input type="file" accept=".json,application/json" onChange={handleSelectBackup} disabled={busy} className="sr-only" />
+                  <input type="file" accept=".json,application/json" onChange={handleSelectBackup} disabled={busy || reconciling} className="sr-only" />
                 </label>
                 {fileName && <p className="text-xs text-slate-500 dark:text-[#C8C2D0]">{fileName}</p>}
                 <p className="text-[11px] text-slate-500 dark:text-[#C8C2D0]">Le fichier complet, y compris les données de comptes nécessaires à la migration, est transmis au Worker Cloudflare pour validation. La prévisualisation ne fait aucune écriture ; l’import commence uniquement après confirmation.</p>
@@ -372,6 +407,61 @@ export function CloudflareMigrationPanel() {
                       Annuler cet import
                     </button>
                   )}
+                </div>
+              )}
+
+              {batchStatus === "completed" && backup && batchUserMapping && (
+                <div className="rounded-lg border border-slate-200 dark:border-[#51495E] p-3 space-y-2">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white">Vérification après import</div>
+                  <p className="text-[11px] text-slate-500 dark:text-[#C8C2D0]">
+                    Compare la sauvegarde importée aux données Cloudflare. Cette opération est strictement en lecture seule : elle ne modifie ni le stockage local ni la base distante.
+                  </p>
+                  <button type="button" disabled={busy || reconciling} onClick={handleReconcile} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-[#51495E] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-white disabled:opacity-50">
+                    {reconciling ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                    Comparer les données
+                  </button>
+                </div>
+              )}
+
+              {reconciliation && (
+                <div className="rounded-lg border border-slate-200 dark:border-[#51495E] p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-white">Résultat de la comparaison</div>
+                    <span className={reconciliation.status === "matched"
+                      ? "rounded px-2 py-1 text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300"
+                      : reconciliation.status === "different"
+                        ? "rounded px-2 py-1 text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300"
+                        : "rounded px-2 py-1 text-[11px] font-semibold bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300"}>
+                      {reconciliation.status === "matched" ? "Concordance complète" : reconciliation.status === "different" ? "Différences détectées" : "Vérification incomplète"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Rubriques conformes</div><strong>{reconciliation.data.totals.matched}/{reconciliation.data.totals.compared}</strong></div>
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Comptes rapprochés</div><strong>{reconciliation.accounts.accounts.matched}/{reconciliation.accounts.accounts.localCount}</strong></div>
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Permissions superviseur</div><strong>{reconciliation.accounts.supervisorPermissions.equal ? "Conformes" : "Écart"}</strong></div>
+                    <div className="rounded bg-slate-50 dark:bg-[#211E27] p-2"><div className="text-slate-500 dark:text-[#C8C2D0]">Accès Planning</div><strong>{reconciliation.accounts.planningAccess.equal ? "Conformes" : "Écart"}</strong></div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[11px] text-left">
+                      <thead><tr className="border-b border-slate-200 dark:border-[#51495E] text-slate-500 dark:text-[#C8C2D0]"><th className="py-2 pr-3">Rubrique</th><th className="py-2 pr-3">État</th><th className="py-2 pr-3">Local</th><th className="py-2">Cloudflare</th></tr></thead>
+                      <tbody>
+                        {reconciliation.data.collections.map((item) => (
+                          <tr key={item.collection} className="border-b border-slate-100 dark:border-[#393342]">
+                            <td className="py-1.5 pr-3 font-mono text-slate-700 dark:text-[#C8C2D0]">{item.collection}</td>
+                            <td className="py-1.5 pr-3">{item.status === "matched" ? "Conforme" : item.status === "different" ? "Différence" : "Incomplet"}</td>
+                            <td className="py-1.5 pr-3">{item.localCount ?? "—"}</td>
+                            <td className="py-1.5">{item.remoteCount ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {(reconciliation.accessIssues.length > 0 || reconciliation.planningIssues.length > 0 || reconciliation.accounts.issues.length > 0) && (
+                    <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                      Contrôles à examiner : {reconciliation.accessIssues.length + reconciliation.planningIssues.length + reconciliation.accounts.issues.length}.
+                    </div>
+                  )}
+                  <p className="text-[10px] text-slate-500 dark:text-[#C8C2D0]">Aucun contenu de message, mot de passe, hash ou jeton n'est affiché par ce rapport.</p>
                 </div>
               )}
             </>
