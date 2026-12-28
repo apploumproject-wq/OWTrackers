@@ -92,9 +92,12 @@ function isAllowedDataKey(key: string): boolean {
     DATA_KEY_PREFIXES.some((prefix) => key.startsWith(prefix) && key.length > prefix.length);
 }
 
-function countRecords(value: unknown): number {
+function countRecords(key: string, value: unknown): number {
   if (Array.isArray(value)) return value.length;
-  if (value && typeof value === "object") return Object.keys(value).length;
+  if (key === "owtrackers_admin_config_v1" || key.startsWith("owtrackers_shift_v2_")) return 1;
+  if (key === "owtrackers_company_task_map_v1" || key === "owtrackers_planning_day_counts_v1") {
+    return value && typeof value === "object" ? Object.keys(value).length : 1;
+  }
   return 1;
 }
 
@@ -141,7 +144,7 @@ export function createLocalMigrationBackup(): LocalMigrationBackupV1 {
   const json = JSON.stringify(backupBase, null, 2);
   const summary = {
     keyCount: Object.keys(entries).length,
-    recordCount: Object.values(entries).reduce<number>((total, value) => total + countRecords(value), 0),
+    recordCount: Object.entries(entries).reduce<number>((total, [key, value]) => total + countRecords(key, value), 0),
     jsonBytes: new TextEncoder().encode(json).length,
   };
 
