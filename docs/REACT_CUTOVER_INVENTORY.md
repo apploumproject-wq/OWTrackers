@@ -68,3 +68,24 @@ The generic shared-data mutation route supports only a deliberately bounded set 
 - Do not fall back to local writes when server writes fail.
 - Do not deploy, migrate production data or create production accounts without explicit authorization.
 - Do not claim provider portability until a second adapter passes the same contract suite.
+
+
+## Additional verified migration infrastructure
+
+The repository already contains a useful read-only migration/reconciliation layer. It must be reused rather than duplicated:
+
+- `src/services/readRepository.ts` defines a small generic `ReadRepository<TSnapshot>` contract with an explicit enabled flag.
+- `src/services/localDataSnapshot.ts` implements a read-only local snapshot reader covering 20 business collections, including dynamic per-user shift/activity keys. It validates malformed values as incomplete and can remap source user IDs to target IDs.
+- `src/services/localAccessSnapshot.ts` separately captures supervisor permissions and explicit Planning access, including ID mapping and incomplete-data diagnostics.
+- `src/services/cloudflareReadOnlyRepository.ts` implements the same repository interface for a Cloudflare bootstrap, but its snapshot type is still the raw Cloudflare wire response. It is disabled by default and is not connected to the application workspace.
+- `src/services/snapshotComparison.ts`, `accountAccessComparison.ts` and `cloudflareReconciliationService.ts` provide read-only comparison of business records, accounts and access settings. Reconciliation reads remote data with GET requests and does not write either side.
+
+### Consequence for the next implementation step
+
+There is already a generic *transport-level snapshot reader* contract, but not yet a shared, normalized application repository contract. The local snapshot is a migration/export representation, not the complete live UI state: it intentionally excludes account credentials and some derived/user-scoped views. The Cloudflare bootstrap has a different wire shape and must not be passed directly to existing UI state setters.
+
+Therefore the next safe step is to define and validate a domain bootstrap model (or an explicit adapter into existing domain types), with collection-by-collection required/optional rules and role-scope expectations. Only after that model is covered should the application initialize from an asynchronous repository. Reusing the current migration snapshot as the live application bootstrap would be incorrect.
+
+### Additional direct-component findings
+
+A second source audit confirmed that the remaining local calls in `PlanningView` include a planning-week read as well as mutations, and that `EmployeesTeamsView` directly calls local matricule generation, project-assignment checks and activity reads. The login and first-admin setup components still call local authentication methods. The Cloudflare migration panel uses server authentication independently, but this is not the main app login flow.
