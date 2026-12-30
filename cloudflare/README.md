@@ -2,7 +2,7 @@
 
 This directory contains the first isolated Cloudflare deployment foundation.
 
-- `worker/index.ts`: health/readiness, server-side authentication and session API, user administration, read-only data bootstrap, and resumable migration import/finalize/rollback routes.
+- `worker/index.ts`: health/readiness, server-side authentication and session API, user administration, role-scoped data bootstrap, typed workflow endpoints, guarded business-data mutations, and resumable migration import/finalize/rollback routes.
 - `schema/0001_initial.sql`: D1 baseline for server-side identities, sessions and a loss-minimizing JSON record store.
 - `wrangler.toml.example`: configuration template. Do not commit real account IDs, tokens or secrets.
 
@@ -14,7 +14,7 @@ This directory contains the first isolated Cloudflare deployment foundation.
 4. Apply the schema to a test database before any production database.
 5. Verify `/api/health` and `/api/ready` before adding authenticated routes.
 
-This foundation is not yet a production application. Authentication/session routes, user administration, read-only data bootstrap and resumable migration import/rollback routes now exist, but they still need real D1 integration tests. Business-data mutations, complete operation-level authorization, rate limiting and the main React auth/data cutover must be implemented and tested before production.
+This foundation is not yet a production application. The Worker now includes authentication/session routes, user administration, role-scoped data bootstrap, typed workflow endpoints, guarded mutations for shared reference/configuration collections, supervisor/planning permission controls, and resumable migration import/finalize/rollback routes. Automated unit, route and local D1 integration coverage exists; validation against a real remote D1 database and the main React auth/data cutover remain outstanding. Do not treat the current branch as production-ready.
 
 ## Authentication API foundation
 
@@ -91,9 +91,9 @@ Le Worker expose maintenant `GET /api/data/bootstrap` pour préparer la lecture 
 
 Les références communes (sociétés, tâches, temps de référence et critères) sont lisibles par les rôles concernés. Les données individuelles sont filtrées par propriétaire ; les projets par affectation ; les données qualité des superviseurs par projets accessibles. Les managers conservent le périmètre multi-équipes actuel. Les journaux historiques restent réservés à l'administrateur ; les compteurs journaliers du planning ne sont renvoyés qu'aux comptes disposant explicitement de l'accès planning. La configuration commune des pauses est partagée car les postes employés en ont besoin pour appliquer les durées autorisées. Les collections inconnues sont refusées par défaut.
 
-`src/services/cloudflareDataService.ts` fournit un client TypeScript read-only pour cette route. Il vérifie la forme de la réponse et traite explicitement les sessions expirées. Il reste non connecté à `App.tsx`.
+`src/services/cloudflareDataService.ts` fournit le client TypeScript pour le bootstrap, les comptes, les permissions, les mutations génériques et les opérations métier typées. Il valide les réponses et traite explicitement les sessions expirées. Il reste toutefois non connecté au flux principal de `App.tsx`.
 
-Cette route est strictement en lecture seule. Elle ne réalise aucun import, ne modifie aucune donnée D1 et ne remplace pas encore les lectures/écritures localStorage du frontend. Les mutations métier, la validation d'intégrité complète et les tests d'intégration Worker/D1 restent à faire avant toute connexion des écrans React.
+Le bootstrap reste strictement en lecture seule. Les écritures sont exposées séparément : les mutations génériques sont limitées aux collections de référence/configuration autorisées, avec contrôles de rôle, validation des références, concurrence optimiste, audit et verrou de migration ; les opérations sur les données individuelles passent par des routes métier dédiées qui vérifient le rôle, les permissions et le périmètre du compte. Les tests couvrent ces règles, mais le frontend continue d'utiliser `localStorage` tant que le basculement n'a pas été réalisé.
 
 ## API de permissions (préparation)
 
@@ -105,7 +105,7 @@ Toutes ces routes utilisent la session HttpOnly OWTrackers et vérifient l'origi
 - `GET /api/access/planning` : liste les comptes actifs et leur accès au planning (admin uniquement).
 - `POST /api/access/planning` : modifie l'accès d'un compte. Corps JSON : `{"userId":"...","enabled":true}` (admin uniquement).
 
-Les écritures de permissions et d'accès planning sont regroupées avec leur entrée d'audit dans un batch D1. Les permissions de base des rôles sont calculées côté Worker ; les permissions configurables du superviseur sont limitées à la liste autorisée par le code. Ces routes ne remplacent pas encore les contrôles d'accès des opérations métier, qui devront être ajoutés à chaque domaine avant la bascule.
+Les écritures de permissions et d'accès planning sont regroupées avec leur entrée d'audit dans un batch D1. Les permissions de base des rôles sont calculées côté Worker ; les permissions configurables du superviseur sont limitées à la liste autorisée par le code. Les contrôles de permissions sont également appliqués dans les routes métier concernées (sorties, congés, qualité, corrections, planning et opérations de compte). Les permissions configurables ne peuvent pas être accordées par simple modification côté navigateur.
 
 
 ## Panneau de migration et routage same-origin
@@ -116,8 +116,8 @@ Le panneau `src/components/management/CloudflareMigrationPanel.tsx` est intégr�
 
 ## Limites avant production
 
-- La CI applique le schéma et exécute le parcours complet de migration sur D1 local via Wrangler, y compris reprise, idempotence et refus du rollback après modification d’une ligne. Une validation sur une vraie base D1 distante et le proxy Pages déployé reste nécessaire.
-- Les mutations métier Cloudflare ne sont pas encore implémentées ; `/api/data/bootstrap` reste en lecture seule.
-- La connexion principale de `App.tsx` et les lectures/écritures métier restent locales.
+- La CI applique le schéma et exécute les tests Worker et le parcours de migration sur D1 local via Wrangler. Une validation sur une vraie base D1 distante et le proxy Pages déployé reste nécessaire.
+- Le bootstrap `/api/data/bootstrap` reste en lecture seule ; les écritures passent par les routes dédiées et leurs contrôles serveur.
+- La connexion principale de `App.tsx` et les lectures/écritures métier restent locales : le cutover React complet n'est pas encore réalisé.
 - Le panneau de migration est prêt côté code, mais il ne fonctionnera qu’après le Worker, D1, le secret `SETUP_SECRET`, le paramètre `APP_ORIGIN` et le Service Binding Pages.
 - Aucun compte/ressource Cloudflare distant, secret de production, déploiement ou changement de données de production n’a été créé ou effectué dans cette phase. Le fichier wrangler.test.toml contient uniquement un secret local CI sans valeur de production.
