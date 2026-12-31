@@ -144,3 +144,13 @@ No endpoint or application runtime was changed by this audit. No deployment or p
 - Added adapter-delegation tests and included them in the migration CI workflow.
 
 This is an application boundary extraction, not an authentication cutover. The rest of the app still relies on localStorage for business data and authorization-derived state. No deployment or production data was touched.
+
+
+## Employee workflow application boundary (2026-12-31)
+
+- Added `src/services/employeeWorkflowService.ts` as an injectable command boundary for employee status transitions, treatment/pause/outing sessions, active timer updates, timer completion, outing and correction requests, and pending activity synchronization.
+- The employee action handlers in `App.tsx` now call this service rather than invoking these nine storage methods directly.
+- The active adapter remains `storageService`, so existing local validation and behavior remain unchanged. This is not a server cutover; a future server adapter must preserve the existing command semantics, enforce actor scope on the Worker, and handle idempotency/conflicts before activation.
+- Added delegation tests and included them in the migration CI workflow.
+
+The latest migration branch now has separate application boundaries for authentication, Planning, employee management derived reads, and employee workflow commands. Other management mutations and the complete application bootstrap remain to be extracted and validated.
