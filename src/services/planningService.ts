@@ -34,11 +34,12 @@ export interface PlanningService {
  */
 export function createPlanningService(storage: PlanningStoragePort): PlanningService {
   return Object.freeze({
-    getWeek: (weekStartYmd, actor) => storage.getPlanningWeekData(weekStartYmd, actor),
-    saveManualRow: (input, actor) => storage.savePlanningManualRow(input, actor),
-    addDayRow: (weekStartYmd, dateYmd, actor) =>
+    getWeek: (weekStartYmd: string, actor: AppUser) => storage.getPlanningWeekData(weekStartYmd, actor),
+    saveManualRow: (input: Parameters<typeof storageService.savePlanningManualRow>[0], actor: AppUser) =>
+      storage.savePlanningManualRow(input, actor),
+    addDayRow: (weekStartYmd: string, dateYmd: string, actor: AppUser) =>
       storage.addPlanningDayRow(weekStartYmd, dateYmd, actor),
-    deleteManualRow: (weekStartYmd, dateYmd, slotIndex, actor) =>
+    deleteManualRow: (weekStartYmd: string, dateYmd: string, slotIndex: number, actor: AppUser) =>
       storage.deletePlanningManualRow(weekStartYmd, dateYmd, slotIndex, actor),
   });
 }
