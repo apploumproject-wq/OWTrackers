@@ -197,3 +197,10 @@ This is only a read-boundary extraction; audit writes and the rest of management
 - `App.tsx` now delegates these project and form operations through the application service instead of calling the local storage service directly.
 - The injected adapter remains the existing local storage implementation, preserving current authorization checks, validation, audit logging and return values. This is an extraction only; no server cutover or data movement occurred.
 - Added adapter-delegation coverage to migration CI. A future server adapter must preserve project visibility and manager authorization, assignment semantics, form version history, concurrency and audit behavior.
+
+
+## Correction-request application boundary (2026-12-31)
+
+- Added `src/services/correctionRequestService.ts` for correction-request reads and manager review decisions.
+- `App.tsx` now delegates those operations through the service. Request creation remains part of the employee workflow command boundary.
+- The local adapter remains active, preserving existing review validation, authorization and audit behavior. Added delegation tests to migration CI; server-side scope and audit parity remain required before cutover.
