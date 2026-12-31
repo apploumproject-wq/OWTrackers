@@ -89,3 +89,39 @@ Therefore the next safe step is to define and validate a domain bootstrap model 
 ### Additional direct-component findings
 
 A second source audit confirmed that the remaining local calls in `PlanningView` include a planning-week read as well as mutations, and that `EmployeesTeamsView` directly calls local matricule generation, project-assignment checks and activity reads. The login and first-admin setup components still call local authentication methods. The Cloudflare migration panel uses server authentication independently, but this is not the main app login flow.
+
+
+## Server API coverage versus remaining React calls
+
+A route-level audit of `cloudflare/worker/index.ts` and the client transport confirms the following coverage and gaps (branch audit, 2026-12-31):
+
+### Existing server operations already represented in the client transport
+
+- Authentication: status, setup, login, current session and logout are exposed by `cloudflareAuthService`, but only the separate migration panel uses them today.
+- Bootstrap: `GET /api/data/bootstrap` is validated by `cloudflareDataService.getBootstrap()`.
+- Account management: list, create, update and chunked Excel import are exposed.
+- Access: supervisor permissions and Planning access have read/write methods.
+- Employee workflows: shift transitions, treatment/pause/outing timers, timer updates/completion, outing requests/reviews, leaves, correction requests/reviews, quality reviews and schedule writes have typed client methods.
+- Planning writes: manual-row save, day-row add, manual-row delete and Planning access write have client methods.
+- Shared reference data: bounded generic mutations are available for the Worker allowlist, with operation IDs and server-side version checks.
+
+### Remaining gaps to close before live cutover
+
+1. **No complete application repository boundary.** `App.tsx` still reads and writes through `storageService`; the existing read-only interface returns snapshots, not the typed state/actions expected by React. It must be replaced or wrapped by an asynchronous domain repository that can have local and server adapters.
+2. **Planning read contract is missing.** `PlanningView` calls `getPlanningWeekData(weekStartYmd, user)`. The bootstrap includes raw planning collections, but there is no dedicated typed client method or documented, tested adapter that derives exactly the same week rows, totals, visibility and manual entries. Do not assume a raw bootstrap array is equivalent.
+3. **Employee-management derived reads are still local.** `EmployeesTeamsView` calls `generateNextMatricule`, `isEmployeeAssignedToProject` and `getActivitiesForUser`. Activities exist in bootstrap, but matricule generation and project-assignment semantics need a shared pure domain implementation (and server uniqueness validation remains authoritative). Activity filtering must respect the authenticated actor's allowed scope.
+4. **Authentication cutover is not integrated.** The login and initial-admin setup screens still use local storage methods. They need asynchronous server authentication/session handling and explicit loading/error/expired-session states; no local credential fallback is acceptable in server mode.
+5. **Bootstrap-to-domain mapping is not complete.** Worker bootstrap data uses snake_case collection keys and server account objects; React uses domain types such as `AppUser`, `ManagedEmployee`, `EmployeeShiftState`, `ActivityRecord`, and `PlanningWeekData`. A single validated mapper must explicitly handle optional fields, nullability, dates, role-limited collections and derived display fields.
+6. **Writes must be audited beyond the currently typed client methods.** Every remaining `storageService` mutation in App and child components needs a server operation or a bounded generic mutation with an explicit collection allowlist, optimistic-concurrency behavior and role checks. Generic mutations must not be used for sensitive workflow transitions or account records.
+7. **Local-only preferences and session state need a decision.** Theme preferences may remain device-local by design, but authentication/session state must move to the secure HttpOnly server cookie. The app must not treat a local user ID as an authenticated session.
+
+### Safe implementation order
+
+1. Extract pure, testable domain mappers and derived functions (bootstrap mapping, Planning week derivation, matricule candidate formatting, project assignment checks) without changing runtime behavior.
+2. Add contract tests for each mapper and compare derived results against the existing `storageService` behavior using representative fixtures.
+3. Define an asynchronous application repository contract for auth, bootstrap/read models and workflow commands; keep local adapter behavior unchanged initially.
+4. Implement the server adapter against existing endpoints, adding only missing endpoints after their access-control and concurrency requirements are specified.
+5. Migrate one vertical workflow at a time, beginning with authentication/bootstrap only after the full read model is validated; never allow mixed local/server writes in one active mode.
+6. Add multi-user, role-scope, session expiry, retry/idempotency, conflict and cross-device tests before enabling server mode.
+
+No endpoint or application runtime was changed by this audit. No deployment or production data was touched.
