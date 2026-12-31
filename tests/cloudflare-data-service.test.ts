@@ -604,3 +604,34 @@ test("planning access client rejects malformed rows and duplicate user IDs", asy
     }
   }
 });
+
+
+test("bootstrap client accepts record versions only for returned records", async () => {
+  const payload = validPayload();
+  payload.versions = { companies: { "company-1": "2026-12-31T08:00:00.000Z" } };
+  globalThis.fetch = (async () => new Response(JSON.stringify(payload), {
+    status: 200, headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    const result = await cloudflareDataService.getBootstrap();
+    assert.equal(result.versions?.companies["company-1"], "2026-12-31T08:00:00.000Z");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("bootstrap client rejects version metadata for unknown records or collections", async () => {
+  const payload = validPayload();
+  payload.versions = { companies: { "missing-company": "2026-12-31T08:00:00.000Z" } };
+  globalThis.fetch = (async () => new Response(JSON.stringify(payload), {
+    status: 200, headers: { "content-type": "application/json" },
+  })) as typeof fetch;
+  try {
+    await assert.rejects(
+      cloudflareDataService.getBootstrap(),
+      (error: unknown) => error instanceof CloudflareDataError && error.code === "invalid_bootstrap_response",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
