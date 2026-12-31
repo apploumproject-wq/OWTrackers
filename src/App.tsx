@@ -52,6 +52,7 @@ import { auditService } from './services/auditService';
 import { leaveService } from './services/leaveService';
 import { qualityControlService } from './services/qualityControlService';
 import { outingService } from './services/outingService';
+import { projectManagementService } from './services/projectManagementService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -102,10 +103,10 @@ export default function App() {
   );
   const [tasks, setTasks] = useState<TaskRecord[]>(() => storageService.getTasks());
   const [allProjects, setAllProjects] = useState<ProjectRecord[]>(() =>
-    storageService.getProjects()
+    projectManagementService.getProjects()
   );
   const [formTemplates, setFormTemplates] = useState<FormTemplate[]>(() =>
-    storageService.getFormTemplates()
+    projectManagementService.getFormTemplates()
   );
   const [treatmentActivities, setTreatmentActivities] = useState(() =>
     storageService.getAllTreatmentActivities()
@@ -176,8 +177,8 @@ export default function App() {
     setOutingRequests(outingService.getRequests());
     setCompanies(storageService.getCompanies());
     setTasks(storageService.getTasks());
-    setAllProjects(storageService.getProjects());
-    setFormTemplates(storageService.getFormTemplates());
+    setAllProjects(projectManagementService.getProjects());
+    setFormTemplates(projectManagementService.getFormTemplates());
     setTreatmentActivities(storageService.getAllTreatmentActivities());
     setEmployees(storageService.getEmployees());
     setTeams(storageService.getTeams());
@@ -387,7 +388,7 @@ export default function App() {
     setEmployees(res.users);
     setSchedules(storageService.getSchedules());
     if (!res.error) {
-      setAllProjects(storageService.getProjects());
+      setAllProjects(projectManagementService.getProjects());
     }
     setAuditLogs(auditService.getLogs());
     return res.error
@@ -412,7 +413,7 @@ export default function App() {
     const res = await storageService.importEmployeesFromExcel(rows, currentUser);
     setEmployees(res.users);
     setSchedules(storageService.getSchedules());
-    setAllProjects(storageService.getProjects());
+    setAllProjects(projectManagementService.getProjects());
     setAuditLogs(auditService.getLogs());
     return res;
   };
@@ -445,7 +446,7 @@ export default function App() {
     setEmployees(res.users);
     setSchedules(storageService.getSchedules());
     if (!res.error) {
-      setAllProjects(storageService.getProjects());
+      setAllProjects(projectManagementService.getProjects());
     }
     setAuditLogs(auditService.getLogs());
     if (!res.error && userId === currentUser.id) {
@@ -601,7 +602,7 @@ export default function App() {
     tasks?: string[];
   }): { created?: ProjectRecord; error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.createProject(input, currentUser);
+    const res = projectManagementService.createProject(input, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return { created: res.created, error: res.error };
@@ -609,7 +610,7 @@ export default function App() {
 
   const handleAddProjectCompany = (projectId: string, name: string): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.addProjectCompany(projectId, name, currentUser);
+    const res = projectManagementService.addProjectCompany(projectId, name, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -621,7 +622,7 @@ export default function App() {
     name: string
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateProjectCompany(projectId, companyId, name, currentUser);
+    const res = projectManagementService.updateProjectCompany(projectId, companyId, name, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -632,7 +633,7 @@ export default function App() {
     companyId: string
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.removeProjectCompany(projectId, companyId, currentUser);
+    const res = projectManagementService.removeProjectCompany(projectId, companyId, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -640,7 +641,7 @@ export default function App() {
 
   const handleAddProjectTask = (projectId: string, name: string): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.addProjectTask(projectId, name, currentUser);
+    const res = projectManagementService.addProjectTask(projectId, name, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -652,7 +653,7 @@ export default function App() {
     name: string
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateProjectTask(projectId, taskId, name, currentUser);
+    const res = projectManagementService.updateProjectTask(projectId, taskId, name, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -660,7 +661,7 @@ export default function App() {
 
   const handleRemoveProjectTask = (projectId: string, taskId: string): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.removeProjectTask(projectId, taskId, currentUser);
+    const res = projectManagementService.removeProjectTask(projectId, taskId, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -671,7 +672,7 @@ export default function App() {
     patch: { name: string; code: string; description: string }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateProjectInfo(projectId, patch, currentUser);
+    const res = projectManagementService.updateProjectInfo(projectId, patch, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -679,7 +680,7 @@ export default function App() {
 
   const handleToggleProjectActive = (projectId: string, active: boolean): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.toggleProjectActive(projectId, active, currentUser);
+    const res = projectManagementService.toggleProjectActive(projectId, active, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -694,7 +695,7 @@ export default function App() {
     }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateProjectAssignments(projectId, payload, currentUser);
+    const res = projectManagementService.updateProjectAssignments(projectId, payload, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -706,7 +707,7 @@ export default function App() {
     assigned: boolean
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.toggleEmployeeAssignmentOnProject(
+    const res = projectManagementService.toggleEmployeeAssignmentOnProject(
       projectId,
       employeeId,
       assigned,
@@ -723,7 +724,7 @@ export default function App() {
     options: { sourceTemplateId?: string; sourceTemplateName?: string; changeNote?: string }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.publishProjectFormVersion(projectId, fields, options, currentUser);
+    const res = projectManagementService.publishProjectFormVersion(projectId, fields, options, currentUser);
     setAllProjects(res.projects);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -735,7 +736,7 @@ export default function App() {
     fields: ProjectFormField[];
   }): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.createFormTemplate(input, currentUser);
+    const res = projectManagementService.createFormTemplate(input, currentUser);
     setFormTemplates(res.templates);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -746,7 +747,7 @@ export default function App() {
     input: { name: string; description?: string; fields: ProjectFormField[] }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateFormTemplate(templateId, input, currentUser);
+    const res = projectManagementService.updateFormTemplate(templateId, input, currentUser);
     setFormTemplates(res.templates);
     setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
@@ -809,7 +810,7 @@ export default function App() {
     (void allProjects,
     void employees,
     void teams,
-    storageService.getProjectsForUser(currentUser));
+    projectManagementService.getProjectsForUser(currentUser));
 
   return (
     <AppShell
