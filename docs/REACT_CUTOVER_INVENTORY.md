@@ -181,3 +181,11 @@ This is only a read-boundary extraction; audit writes and the rest of management
 - `App.tsx` delegates quality-control reads and evaluation operations to the service, including hydration, post-treatment refresh, management actions and view props.
 - The existing local adapter remains active. Its employee/self scope, manager access, supervisor project scope, evaluation checks, audit logging and linked activity updates are preserved.
 - Added adapter-delegation tests to migration CI. Server cutover remains blocked until Worker-side authorization and linked activity updates match these semantics.
+
+
+## Outing authorization application boundary (2026-12-31)
+
+- Added `src/services/outingService.ts` for outing-request reads and manager review decisions.
+- `App.tsx` now uses this boundary for initial state, refreshes, and review actions.
+- Request creation remains in the existing employee workflow service; the local storage adapter and audit trail remain unchanged.
+- Added delegation tests to migration CI. Server cutover still requires equivalent role authorization and audit behavior.
