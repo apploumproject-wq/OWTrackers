@@ -173,3 +173,11 @@ This is only a read-boundary extraction; audit writes and the rest of management
 - The local adapter remains active, preserving existing validation, supervisor team scope, sorting and audit behavior. This is not a server cutover; server mode must enforce the same scope on the Worker and handle concurrent updates before activation.
 - Added adapter-delegation tests and included them in migration CI.
 
+
+
+## Quality-control application boundary (2026-12-31)
+
+- Added `src/services/qualityControlService.ts` for actor-scoped quality-control reads, authorized project lists, and evaluation commands.
+- `App.tsx` delegates quality-control reads and evaluation operations to the service, including hydration, post-treatment refresh, management actions and view props.
+- The existing local adapter remains active. Its employee/self scope, manager access, supervisor project scope, evaluation checks, audit logging and linked activity updates are preserved.
+- Added adapter-delegation tests to migration CI. Server cutover remains blocked until Worker-side authorization and linked activity updates match these semantics.
