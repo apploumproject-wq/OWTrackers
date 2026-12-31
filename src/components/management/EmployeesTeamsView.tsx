@@ -1414,7 +1414,7 @@ export function EmployeesTeamsView({
                       role: nextRole,
                       matricule:
                         nextRole !== 'admin' && !accountForm.matricule.trim()
-                          ? storageService.generateNextMatricule()
+                          ? employeeManagementService.generateMatriculeCandidate()
                           : accountForm.matricule,
                       site:
                         !accountForm.id && nextRole === 'admin' && accountForm.site === 'Siège'
@@ -1897,7 +1897,7 @@ export function EmployeesTeamsView({
                 </h4>
                 {(() => {
                   const empProjects = activeAssignableProjects.filter((p) =>
-                    storageService.isEmployeeAssignedToProject(inspectedEmp, p)
+                    employeeManagementService.isAssignedToProject(inspectedEmp, p)
                   );
                   if (empProjects.length === 0) {
                     return (
