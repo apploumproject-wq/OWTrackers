@@ -54,6 +54,7 @@ import { qualityControlService } from './services/qualityControlService';
 import { outingService } from './services/outingService';
 import { projectManagementService } from './services/projectManagementService';
 import { correctionRequestService } from './services/correctionRequestService';
+import { scheduleService } from './services/scheduleService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -94,7 +95,7 @@ export default function App() {
     storageService.getAdminConfig()
   );
   const [schedules, setSchedules] = useState<EmployeeScheduleConfig[]>(() =>
-    storageService.getSchedules()
+    scheduleService.getSchedules()
   );
   const [outingRequests, setOutingRequests] = useState<OutingAuthorizationRequest[]>(() =>
     outingService.getRequests()
@@ -174,7 +175,7 @@ export default function App() {
   const refreshAllStores = (targetUser: AppUser | null = currentUser) => {
     setSupervisorPermissions(storageService.getSupervisorPermissions());
     setAdminConfig(storageService.getAdminConfig());
-    setSchedules(storageService.getSchedules());
+    setSchedules(scheduleService.getSchedules());
     setOutingRequests(outingService.getRequests());
     setCompanies(storageService.getCompanies());
     setTasks(storageService.getTasks());
@@ -357,7 +358,7 @@ export default function App() {
 
   const handleSaveEmployeeSchedule = (schedule: EmployeeScheduleConfig) => {
     if (!currentUser) return;
-    setSchedules(storageService.saveEmployeeSchedule(schedule, currentUser));
+    setSchedules(scheduleService.saveSchedule(schedule, currentUser));
     setEmployees(storageService.getEmployees());
     setAuditLogs(auditService.getLogs());
   };
@@ -387,7 +388,7 @@ export default function App() {
     if (!currentUser) return { error: 'Session expirée.' };
     const res = await storageService.createManagedUser(input, currentUser);
     setEmployees(res.users);
-    setSchedules(storageService.getSchedules());
+    setSchedules(scheduleService.getSchedules());
     if (!res.error) {
       setAllProjects(projectManagementService.getProjects());
     }
@@ -413,7 +414,7 @@ export default function App() {
     }
     const res = await storageService.importEmployeesFromExcel(rows, currentUser);
     setEmployees(res.users);
-    setSchedules(storageService.getSchedules());
+    setSchedules(scheduleService.getSchedules());
     setAllProjects(projectManagementService.getProjects());
     setAuditLogs(auditService.getLogs());
     return res;
@@ -445,7 +446,7 @@ export default function App() {
     if (!currentUser) return { error: 'Session expirée.' };
     const res = await storageService.updateManagedUser(userId, patch, currentUser, options);
     setEmployees(res.users);
-    setSchedules(storageService.getSchedules());
+    setSchedules(scheduleService.getSchedules());
     if (!res.error) {
       setAllProjects(projectManagementService.getProjects());
     }
