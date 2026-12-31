@@ -1,4 +1,5 @@
 import { generateNextMatriculeCandidate, isEmployeeAssignedToProject as isAssignedToProject } from '../domain/employeeHelpers';
+import { buildPlanningWeekData } from '../domain/planningHelpers';
 import {
   AccountStatus,
   ActiveTimerSession,
@@ -2720,52 +2721,12 @@ export const storageService = {
     const weekStartYmd = getMondayOfWeekYmd(
       isValidYmd(weekStartYmdInput) ? weekStartYmdInput : toYmd(new Date(clockService.nowMs()))
     );
-    const weekDays = getWeekDaysYmd(weekStartYmd);
-    const weekEndYmd = weekDays[weekDays.length - 1].dateYmd;
-
-    const manualRows = this._readPlanningManualRows();
-    const dayCounts = this._readPlanningDayRowCounts();
-
-    const days = weekDays.map((day) => {
-      const manualForDay = manualRows.filter((m) => m.dateYmd === day.dateYmd);
-      const highestSlot = manualForDay.reduce((max, r) => Math.max(max, r.slotIndex), -1);
-      const storedCount = dayCounts[day.dateYmd] ?? 10;
-      const manualRowCount = Math.max(10, storedCount, highestSlot + 1);
-
-      const rows: PlanningDisplayRow[] = Array.from(
-        { length: manualRowCount },
-        (_, slotIndex) => {
-          const existing = manualForDay.find((m) => m.slotIndex === slotIndex);
-          return {
-            rowKey: `manual:${day.dateYmd}:${slotIndex}`,
-            source: 'manual',
-            dateYmd: day.dateYmd,
-            slotIndex,
-            matricule: existing?.matricule ?? '',
-            employeeName: existing?.employeeName ?? '',
-            startTime: existing?.startTime ?? '',
-            endTime: existing?.endTime ?? '',
-            motif: existing?.motif ?? '',
-            remplacant: existing?.remplacant ?? '',
-          };
-        }
-      );
-
-      return {
-        dateYmd: day.dateYmd,
-        dayLabel: day.dayLabel,
-        shortDate: day.shortDate,
-        manualRowCount,
-        rows,
-      };
-    });
-
     return {
-      data: {
+      data: buildPlanningWeekData(
         weekStartYmd,
-        weekEndYmd,
-        days,
-      },
+        this._readPlanningManualRows(),
+        this._readPlanningDayRowCounts()
+      ),
     };
   },
 
