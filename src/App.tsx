@@ -51,6 +51,7 @@ import { employeeWorkflowService } from './services/employeeWorkflowService';
 import { auditService } from './services/auditService';
 import { leaveService } from './services/leaveService';
 import { qualityControlService } from './services/qualityControlService';
+import { outingService } from './services/outingService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -94,7 +95,7 @@ export default function App() {
     storageService.getSchedules()
   );
   const [outingRequests, setOutingRequests] = useState<OutingAuthorizationRequest[]>(() =>
-    storageService.getOutingRequests()
+    outingService.getRequests()
   );
   const [companies, setCompanies] = useState<CompanyRecord[]>(() =>
     storageService.getCompanies()
@@ -172,7 +173,7 @@ export default function App() {
     setSupervisorPermissions(storageService.getSupervisorPermissions());
     setAdminConfig(storageService.getAdminConfig());
     setSchedules(storageService.getSchedules());
-    setOutingRequests(storageService.getOutingRequests());
+    setOutingRequests(outingService.getRequests());
     setCompanies(storageService.getCompanies());
     setTasks(storageService.getTasks());
     setAllProjects(storageService.getProjects());
@@ -326,7 +327,7 @@ export default function App() {
   }) => {
     if (!currentUser) return;
     employeeWorkflowService.createOutingRequest({ user: currentUser, ...payload });
-    setOutingRequests(storageService.getOutingRequests());
+    setOutingRequests(outingService.getRequests());
   };
 
   const handleCreateCorrectionRequest = (activity: ActivityRecord, reason: string) => {
@@ -348,7 +349,7 @@ export default function App() {
   // --- Actions Gestion / Administration ---
   const handleReviewOutingRequest = (requestId: string, decision: 'approuvee' | 'refusee') => {
     if (!currentUser) return;
-    setOutingRequests(storageService.reviewOutingRequest(requestId, decision, currentUser));
+    setOutingRequests(outingService.review(requestId, decision, currentUser));
     setAuditLogs(auditService.getLogs());
   };
 
