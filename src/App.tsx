@@ -75,11 +75,11 @@ export default function App() {
     storageService.getSupervisorPermissions()
   );
   const [activeModule, setActiveModule] = useState<NavModuleId>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u ? getDefaultModuleForRole(u.role) : 'employee_home';
   });
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u ? storageService.getUserTheme(u.id) : storageService.getFallbackTheme();
   });
 
@@ -119,7 +119,7 @@ export default function App() {
     storageService.getQualityCriteria()
   );
   const [qualityControls, setQualityControls] = useState<QualityControlRecord[]>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u ? storageService.getQualityControlsForUser(u).records : [];
   });
   const [correctionRequests, setCorrectionRequests] = useState<CorrectionRequest[]>(() =>
@@ -132,7 +132,7 @@ export default function App() {
     storageService.getPlanningAuthorizedUserIds()
   );
   const [leaves, setLeaves] = useState<LeaveRecord[]>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u && storageService.canUserManageLeaves(u)
       ? storageService.getLeavesForManagement(u).leaves
       : [];
@@ -140,12 +140,12 @@ export default function App() {
   const [planningRevision, setPlanningRevision] = useState<number>(0);
 
   const [shiftState, setShiftState] = useState<EmployeeShiftState | null>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u && u.role === 'employee' ? storageService.getShiftState(u.id) : null;
   });
 
   const [activities, setActivities] = useState<ActivityRecord[]>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u && u.role === 'employee' ? storageService.getActivitiesForUser(u.id) : [];
   });
 
@@ -194,7 +194,7 @@ export default function App() {
 
   const loadUserWorkspace = (user: AppUser) => {
     authService.setSessionUser(user.id);
-    const hydrated = storageService.getSessionUser() ?? user;
+    const hydrated = authService.getSessionUser() ?? user;
     const userTheme = storageService.getUserTheme(hydrated.id);
     storageService.applyThemeToDocument(userTheme);
     setTheme(userTheme);
@@ -444,7 +444,7 @@ export default function App() {
     }
     setAuditLogs(storageService.getAuditLogs());
     if (!res.error && userId === currentUser.id) {
-      const refreshedSession = storageService.getSessionUser();
+      const refreshedSession = authService.getSessionUser();
       if (refreshedSession) {
         setCurrentUser(refreshedSession);
       }
