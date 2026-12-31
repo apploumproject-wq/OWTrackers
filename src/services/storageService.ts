@@ -1,3 +1,4 @@
+import { generateNextMatriculeCandidate, isEmployeeAssignedToProject as isAssignedToProject } from '../domain/employeeHelpers';
 import {
   AccountStatus,
   ActiveTimerSession,
@@ -289,23 +290,8 @@ export const storageService = {
   },
 
   generateNextMatricule(): string {
-    const users = this.getUsers();
-    let maxNum = 0;
-    for (const u of users) {
-      const m = (u.matricule ?? '').trim();
-      if (!m) continue;
-      const match = /^OW-(\d+)$/i.exec(m);
-      if (match) {
-        const val = parseInt(match[1], 10);
-        if (!Number.isNaN(val) && val > maxNum) {
-          maxNum = val;
-        }
-      }
-    }
-    const nextNum = maxNum + 1;
-    return `OW-${String(nextNum).padStart(4, '0')}`;
+    return generateNextMatriculeCandidate(this.getUsers());
   },
-
   async initializePrimaryAdmin(payload: {
     username: string;
     fullName: string;
@@ -3099,15 +3085,7 @@ export const storageService = {
     employee: { id: string; teamId?: string },
     project: ProjectRecord
   ): boolean {
-    if (project.addedEmployeeIds.includes(employee.id)) return true;
-    if (
-      employee.teamId &&
-      project.assignedTeamIds.includes(employee.teamId) &&
-      !project.excludedEmployeeIds.includes(employee.id)
-    ) {
-      return true;
-    }
-    return false;
+    return isAssignedToProject(employee, project);
   },
 
   getProjectsForUser(actor: AppUser): ProjectRecord[] {
