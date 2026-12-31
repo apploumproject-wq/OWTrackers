@@ -204,3 +204,11 @@ This is only a read-boundary extraction; audit writes and the rest of management
 - Added `src/services/correctionRequestService.ts` for correction-request reads and manager review decisions.
 - `App.tsx` now delegates those operations through the service. Request creation remains part of the employee workflow command boundary.
 - The local adapter remains active, preserving existing review validation, authorization and audit behavior. Added delegation tests to migration CI; server-side scope and audit parity remain required before cutover.
+
+
+## Schedule application boundary (2026-12-31)
+
+- Added `src/services/scheduleService.ts` for schedule reads and manager schedule updates.
+- `App.tsx` delegates schedule retrieval and save operations through this boundary.
+- The local adapter remains active. The existing actor is passed through unchanged so account schedule synchronization and audit logging remain intact; tests cover delegation and actor forwarding.
+- A future server adapter must preserve schedule/account consistency, manager permissions, and audit semantics before cutover.
