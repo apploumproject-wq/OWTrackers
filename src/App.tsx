@@ -46,6 +46,7 @@ import {
   clockService,
   storageService,
 } from './services/storageService';
+import { authService } from './services/authService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -68,7 +69,7 @@ import { PlanningView } from './components/management/PlanningView';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() =>
-    storageService.getSessionUser()
+    authService.getSessionUser()
   );
   const [supervisorPermissions, setSupervisorPermissions] = useState<Permission[]>(() =>
     storageService.getSupervisorPermissions()
@@ -192,7 +193,7 @@ export default function App() {
   };
 
   const loadUserWorkspace = (user: AppUser) => {
-    storageService.setSessionUser(user.id);
+    authService.setSessionUser(user.id);
     const hydrated = storageService.getSessionUser() ?? user;
     const userTheme = storageService.getUserTheme(hydrated.id);
     storageService.applyThemeToDocument(userTheme);
@@ -221,7 +222,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    storageService.setSessionUser(null);
+    authService.setSessionUser(null);
     setCurrentUser(null);
     setShiftState(null);
     setActivities([]);
@@ -764,7 +765,7 @@ export default function App() {
 
   if (!currentUser) {
     const needsInitialSetup =
-      !storageService.isSystemInitialized() || !storageService.hasAnyAdmin();
+      authService.needsInitialSetup();
     return needsInitialSetup ? (
       <InitialAdminSetupScreen onInitialized={loadUserWorkspace} />
     ) : (
