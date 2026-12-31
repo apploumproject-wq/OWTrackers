@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, HelpCircle, LogIn, X } from 'lucide-react';
 import { AppUser } from '../../core/types';
-import { storageService } from '../../services/storageService';
+import { authService } from '../../services/authService';
 import { BrandLogo } from '../ui/DataPrimitives';
 
 interface LoginScreenProps {
@@ -21,7 +21,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
     setError(null);
     setSubmitting(true);
     try {
-      const result = await storageService.authenticateUser(identifier, password);
+      const result = await authService.authenticateUser(identifier, password);
       if (result.error || !result.user) {
         setError(result.error ?? 'Échec de la connexion.');
         return;
