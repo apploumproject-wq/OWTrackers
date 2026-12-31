@@ -21,7 +21,7 @@ export function generateNextMatriculeCandidate(
   let maxNum = 0;
   for (const user of users) {
     const matricule = (user.matricule ?? "").trim();
-    const match = /^OW-(\\d+)$/i.exec(matricule);
+    const match = /^OW-(\d+)$/i.exec(matricule);
     if (!match) continue;
     const value = Number.parseInt(match[1], 10);
     if (Number.isSafeInteger(value) && value > maxNum) maxNum = value;
