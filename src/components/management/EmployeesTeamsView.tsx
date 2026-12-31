@@ -33,8 +33,8 @@ import {
   CreateUserInput,
   ExcelImportExecutionResult,
   ExcelImportRowInput,
-  storageService,
 } from '../../services/storageService';
+import { employeeManagementService } from '../../services/employeeManagementService';
 import { buildProvisionalPassword, isValidEmail } from '../../utils/crypto';
 import { analyzeEmployeeExcelBuffer, ExcelImportPreview } from '../../utils/excelImport';
 import {
@@ -269,7 +269,7 @@ export function EmployeesTeamsView({
     setShowPassword(false);
     setAccountForm({
       username: '',
-      matricule: storageService.generateNextMatricule(),
+      matricule: employeeManagementService.generateMatriculeCandidate(),
       fullName: '',
       email: '',
       role: 'employee',
@@ -329,7 +329,7 @@ export function EmployeesTeamsView({
       password: '',
       confirmPassword: '',
       selectedProjectIds: activeAssignableProjects
-        .filter((p) => storageService.isEmployeeAssignedToProject(emp, p))
+        .filter((p) => employeeManagementService.isAssignedToProject(emp, p))
         .map((p) => p.id),
       manuallyToggledProjectIds: initialOverrides,
     });
@@ -626,7 +626,7 @@ export function EmployeesTeamsView({
   // Données de détail d'un utilisateur inspecté
   const inspectedActivities: ActivityRecord[] = useMemo(() => {
     if (!inspectedEmp) return [];
-    return storageService.getActivitiesForUser(inspectedEmp.id);
+    return employeeManagementService.getActivities(inspectedEmp.id);
   }, [inspectedEmp]);
 
   const inspectedHistory = useMemo(() => {
@@ -1414,7 +1414,7 @@ export function EmployeesTeamsView({
                       role: nextRole,
                       matricule:
                         nextRole !== 'admin' && !accountForm.matricule.trim()
-                          ? storageService.generateNextMatricule()
+                          ? employeeManagementService.generateMatriculeCandidate()
                           : accountForm.matricule,
                       site:
                         !accountForm.id && nextRole === 'admin' && accountForm.site === 'Siège'
@@ -1897,7 +1897,7 @@ export function EmployeesTeamsView({
                 </h4>
                 {(() => {
                   const empProjects = activeAssignableProjects.filter((p) =>
-                    storageService.isEmployeeAssignedToProject(inspectedEmp, p)
+                    employeeManagementService.isAssignedToProject(inspectedEmp, p)
                   );
                   if (empProjects.length === 0) {
                     return (

@@ -6,7 +6,7 @@ import {
   PlanningDisplayRow,
   PlanningWeekData,
 } from '../../core/types';
-import { storageService } from '../../services/storageService';
+import { planningService } from '../../services/planningService';
 import { addDaysYmd, formatYmdFr, getMondayOfWeekYmd, isValidYmd, toYmd } from '../../utils/formatters';
 import { SectionHeader } from '../ui/DataPrimitives';
 
@@ -34,7 +34,7 @@ export function PlanningView({
   const weekResponse = useMemo(() => {
     void revision;
     void localTick;
-    return storageService.getPlanningWeekData(weekStartYmd, user);
+    return planningService.getWeek(weekStartYmd, user);
   }, [weekStartYmd, user, revision, localTick]);
 
   const weekData: PlanningWeekData | undefined = weekResponse.data;
@@ -95,7 +95,7 @@ export function PlanningView({
       }
     }
 
-    const res = storageService.savePlanningManualRow(
+    const res = planningService.saveManualRow(
       {
         weekStartYmd: weekData.weekStartYmd,
         dateYmd: row.dateYmd,
@@ -131,7 +131,7 @@ export function PlanningView({
 
   const handleAddDayRow = (dateYmd: string) => {
     setErrorBanner(null);
-    const res = storageService.addPlanningDayRow(weekData.weekStartYmd, dateYmd, user);
+    const res = planningService.addDayRow(weekData.weekStartYmd, dateYmd, user);
     if (res.error) {
       setErrorBanner(res.error);
       return;
@@ -141,7 +141,7 @@ export function PlanningView({
 
   const handleDeleteOrClearRow = (row: PlanningDisplayRow) => {
     setErrorBanner(null);
-    const res = storageService.deletePlanningManualRow(
+    const res = planningService.deleteManualRow(
       weekData.weekStartYmd,
       row.dateYmd,
       row.slotIndex,

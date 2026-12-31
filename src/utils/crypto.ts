@@ -1,8 +1,8 @@
 /**
  * Utilitaires cryptographiques côté client pour le hachage des mots de passe.
- * Note d'architecture : ce hachage SHA-256 salé côté navigateur est destiné
- * aux tests locaux de l'interface. En production avec PostgreSQL, le hachage
- * (Argon2id ou bcrypt) et la vérification doivent être exécutés côté serveur.
+ * Note d'architecture : ce hachage SHA-256 salé côté navigateur est conservé
+ * uniquement pour le mode local historique. En mode Cloudflare, les mots de
+ * passe doivent être hachés et vérifiés exclusivement dans le Worker (PBKDF2).
  */
 
 function toHex(bytes: Uint8Array): string {

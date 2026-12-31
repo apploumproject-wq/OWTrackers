@@ -1,0 +1,14 @@
+name = "owtrackers-api"
+main = "worker/index.ts"
+compatibility_date = "2026-12-23"
+
+[vars]
+APP_ORIGIN = "https://REPLACE_WITH_OWTRACKERS_PAGES_ORIGIN"
+
+# Copy this file to wrangler.toml and replace the placeholder with the
+# database_id returned by Cloudflare when the OWTrackers D1 database is created.
+[[d1_databases]]
+binding = "DB"
+database_name = "owtrackers"
+database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+migrations_dir = "schema"

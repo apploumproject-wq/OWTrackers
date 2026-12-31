@@ -1,3 +1,5 @@
+import { generateNextMatriculeCandidate, isEmployeeAssignedToProject as isAssignedToProject } from '../domain/employeeHelpers';
+import { buildPlanningWeekData } from '../domain/planningHelpers';
 import {
   AccountStatus,
   ActiveTimerSession,
@@ -289,23 +291,8 @@ export const storageService = {
   },
 
   generateNextMatricule(): string {
-    const users = this.getUsers();
-    let maxNum = 0;
-    for (const u of users) {
-      const m = (u.matricule ?? '').trim();
-      if (!m) continue;
-      const match = /^OW-(\d+)$/i.exec(m);
-      if (match) {
-        const val = parseInt(match[1], 10);
-        if (!Number.isNaN(val) && val > maxNum) {
-          maxNum = val;
-        }
-      }
-    }
-    const nextNum = maxNum + 1;
-    return `OW-${String(nextNum).padStart(4, '0')}`;
+    return generateNextMatriculeCandidate(this.getUsers());
   },
-
   async initializePrimaryAdmin(payload: {
     username: string;
     fullName: string;
@@ -340,8 +327,8 @@ export const storageService = {
     if (cleanEmail && !isValidEmail(cleanEmail)) {
       return { error: 'Veuillez saisir une adresse e-mail valide.' };
     }
-    if (password.length < 8) {
-      return { error: 'Le mot de passe doit contenir au moins 8 caractères.' };
+    if (password.length < 12) {
+      return { error: 'Le mot de passe doit contenir au moins 12 caractères.' };
     }
 
     const existingUsers = this.getUsers();
@@ -2734,52 +2721,12 @@ export const storageService = {
     const weekStartYmd = getMondayOfWeekYmd(
       isValidYmd(weekStartYmdInput) ? weekStartYmdInput : toYmd(new Date(clockService.nowMs()))
     );
-    const weekDays = getWeekDaysYmd(weekStartYmd);
-    const weekEndYmd = weekDays[weekDays.length - 1].dateYmd;
-
-    const manualRows = this._readPlanningManualRows();
-    const dayCounts = this._readPlanningDayRowCounts();
-
-    const days = weekDays.map((day) => {
-      const manualForDay = manualRows.filter((m) => m.dateYmd === day.dateYmd);
-      const highestSlot = manualForDay.reduce((max, r) => Math.max(max, r.slotIndex), -1);
-      const storedCount = dayCounts[day.dateYmd] ?? 10;
-      const manualRowCount = Math.max(10, storedCount, highestSlot + 1);
-
-      const rows: PlanningDisplayRow[] = Array.from(
-        { length: manualRowCount },
-        (_, slotIndex) => {
-          const existing = manualForDay.find((m) => m.slotIndex === slotIndex);
-          return {
-            rowKey: `manual:${day.dateYmd}:${slotIndex}`,
-            source: 'manual',
-            dateYmd: day.dateYmd,
-            slotIndex,
-            matricule: existing?.matricule ?? '',
-            employeeName: existing?.employeeName ?? '',
-            startTime: existing?.startTime ?? '',
-            endTime: existing?.endTime ?? '',
-            motif: existing?.motif ?? '',
-            remplacant: existing?.remplacant ?? '',
-          };
-        }
-      );
-
-      return {
-        dateYmd: day.dateYmd,
-        dayLabel: day.dayLabel,
-        shortDate: day.shortDate,
-        manualRowCount,
-        rows,
-      };
-    });
-
     return {
-      data: {
+      data: buildPlanningWeekData(
         weekStartYmd,
-        weekEndYmd,
-        days,
-      },
+        this._readPlanningManualRows(),
+        this._readPlanningDayRowCounts()
+      ),
     };
   },
 
@@ -3099,15 +3046,7 @@ export const storageService = {
     employee: { id: string; teamId?: string },
     project: ProjectRecord
   ): boolean {
-    if (project.addedEmployeeIds.includes(employee.id)) return true;
-    if (
-      employee.teamId &&
-      project.assignedTeamIds.includes(employee.teamId) &&
-      !project.excludedEmployeeIds.includes(employee.id)
-    ) {
-      return true;
-    }
-    return false;
+    return isAssignedToProject(employee, project);
   },
 
   getProjectsForUser(actor: AppUser): ProjectRecord[] {

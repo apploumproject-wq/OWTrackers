@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, HelpCircle, LogIn, X } from 'lucide-react';
 import { AppUser } from '../../core/types';
-import { storageService } from '../../services/storageService';
+import { authService } from '../../services/authService';
 import { BrandLogo } from '../ui/DataPrimitives';
 
 interface LoginScreenProps {
@@ -21,7 +21,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
     setError(null);
     setSubmitting(true);
     try {
-      const result = await storageService.authenticateUser(identifier, password);
+      const result = await authService.authenticateUser(identifier, password);
       if (result.error || !result.user) {
         setError(result.error ?? 'Échec de la connexion.');
         return;
@@ -161,8 +161,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
             </p>
             <p className="text-xs text-slate-600 dark:text-[#C8C2D0] leading-relaxed">
               Communiquez votre <strong className="text-slate-900 dark:text-white">identifiant ou matricule</strong> à un{' '}
-              <strong className="text-slate-900 dark:text-white">Administrateur</strong> ou à un{' '}
-              <strong className="text-slate-900 dark:text-white">Manager</strong> autorisé pour définir un nouveau mot de passe depuis le module Utilisateurs. En production avec PostgreSQL, ce flux utilisera un jeton sécurisé géré par le serveur.
+              <strong className="text-slate-900 dark:text-white">Administrateur</strong> autorisé pour définir un nouveau mot de passe depuis le module Utilisateurs. La récupération autonome par e-mail n’est pas encore disponible.
             </p>
             <div className="flex justify-end pt-1">
               <button

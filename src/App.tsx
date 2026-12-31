@@ -46,6 +46,15 @@ import {
   clockService,
   storageService,
 } from './services/storageService';
+import { authService } from './services/authService';
+import { employeeWorkflowService } from './services/employeeWorkflowService';
+import { auditService } from './services/auditService';
+import { leaveService } from './services/leaveService';
+import { qualityControlService } from './services/qualityControlService';
+import { outingService } from './services/outingService';
+import { projectManagementService } from './services/projectManagementService';
+import { correctionRequestService } from './services/correctionRequestService';
+import { scheduleService } from './services/scheduleService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -68,17 +77,17 @@ import { PlanningView } from './components/management/PlanningView';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(() =>
-    storageService.getSessionUser()
+    authService.getSessionUser()
   );
   const [supervisorPermissions, setSupervisorPermissions] = useState<Permission[]>(() =>
     storageService.getSupervisorPermissions()
   );
   const [activeModule, setActiveModule] = useState<NavModuleId>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u ? getDefaultModuleForRole(u.role) : 'employee_home';
   });
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u ? storageService.getUserTheme(u.id) : storageService.getFallbackTheme();
   });
 
@@ -86,20 +95,20 @@ export default function App() {
     storageService.getAdminConfig()
   );
   const [schedules, setSchedules] = useState<EmployeeScheduleConfig[]>(() =>
-    storageService.getSchedules()
+    scheduleService.getSchedules()
   );
   const [outingRequests, setOutingRequests] = useState<OutingAuthorizationRequest[]>(() =>
-    storageService.getOutingRequests()
+    outingService.getRequests()
   );
   const [companies, setCompanies] = useState<CompanyRecord[]>(() =>
     storageService.getCompanies()
   );
   const [tasks, setTasks] = useState<TaskRecord[]>(() => storageService.getTasks());
   const [allProjects, setAllProjects] = useState<ProjectRecord[]>(() =>
-    storageService.getProjects()
+    projectManagementService.getProjects()
   );
   const [formTemplates, setFormTemplates] = useState<FormTemplate[]>(() =>
-    storageService.getFormTemplates()
+    projectManagementService.getFormTemplates()
   );
   const [treatmentActivities, setTreatmentActivities] = useState(() =>
     storageService.getAllTreatmentActivities()
@@ -118,33 +127,33 @@ export default function App() {
     storageService.getQualityCriteria()
   );
   const [qualityControls, setQualityControls] = useState<QualityControlRecord[]>(() => {
-    const u = storageService.getSessionUser();
-    return u ? storageService.getQualityControlsForUser(u).records : [];
+    const u = authService.getSessionUser();
+    return u ? qualityControlService.getForUser(u).records : [];
   });
   const [correctionRequests, setCorrectionRequests] = useState<CorrectionRequest[]>(() =>
-    storageService.getCorrectionRequests()
+    correctionRequestService.getRequests()
   );
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
-    storageService.getAuditLogs()
+    auditService.getLogs()
   );
   const [planningAuthorizedUserIds, setPlanningAuthorizedUserIds] = useState<string[]>(() =>
     storageService.getPlanningAuthorizedUserIds()
   );
   const [leaves, setLeaves] = useState<LeaveRecord[]>(() => {
-    const u = storageService.getSessionUser();
-    return u && storageService.canUserManageLeaves(u)
-      ? storageService.getLeavesForManagement(u).leaves
+    const u = authService.getSessionUser();
+    return u && leaveService.canUserManageLeaves(u)
+      ? leaveService.getLeavesForManagement(u).leaves
       : [];
   });
   const [planningRevision, setPlanningRevision] = useState<number>(0);
 
   const [shiftState, setShiftState] = useState<EmployeeShiftState | null>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u && u.role === 'employee' ? storageService.getShiftState(u.id) : null;
   });
 
   const [activities, setActivities] = useState<ActivityRecord[]>(() => {
-    const u = storageService.getSessionUser();
+    const u = authService.getSessionUser();
     return u && u.role === 'employee' ? storageService.getActivitiesForUser(u.id) : [];
   });
 
@@ -166,12 +175,12 @@ export default function App() {
   const refreshAllStores = (targetUser: AppUser | null = currentUser) => {
     setSupervisorPermissions(storageService.getSupervisorPermissions());
     setAdminConfig(storageService.getAdminConfig());
-    setSchedules(storageService.getSchedules());
-    setOutingRequests(storageService.getOutingRequests());
+    setSchedules(scheduleService.getSchedules());
+    setOutingRequests(outingService.getRequests());
     setCompanies(storageService.getCompanies());
     setTasks(storageService.getTasks());
-    setAllProjects(storageService.getProjects());
-    setFormTemplates(storageService.getFormTemplates());
+    setAllProjects(projectManagementService.getProjects());
+    setFormTemplates(projectManagementService.getFormTemplates());
     setTreatmentActivities(storageService.getAllTreatmentActivities());
     setEmployees(storageService.getEmployees());
     setTeams(storageService.getTeams());
@@ -179,21 +188,21 @@ export default function App() {
     setObjectives(storageService.getObjectives());
     setQualityCriteria(storageService.getQualityCriteria());
     setQualityControls(
-      targetUser ? storageService.getQualityControlsForUser(targetUser).records : []
+      targetUser ? qualityControlService.getForUser(targetUser).records : []
     );
-    setCorrectionRequests(storageService.getCorrectionRequests());
-    setAuditLogs(storageService.getAuditLogs());
+    setCorrectionRequests(correctionRequestService.getRequests());
+    setAuditLogs(auditService.getLogs());
     setPlanningAuthorizedUserIds(storageService.getPlanningAuthorizedUserIds());
-    if (targetUser && storageService.canUserManageLeaves(targetUser)) {
-      setLeaves(storageService.getLeavesForManagement(targetUser).leaves);
+    if (targetUser && leaveService.canUserManageLeaves(targetUser)) {
+      setLeaves(leaveService.getLeavesForManagement(targetUser).leaves);
     } else {
       setLeaves([]);
     }
   };
 
   const loadUserWorkspace = (user: AppUser) => {
-    storageService.setSessionUser(user.id);
-    const hydrated = storageService.getSessionUser() ?? user;
+    authService.setSessionUser(user.id);
+    const hydrated = authService.getSessionUser() ?? user;
     const userTheme = storageService.getUserTheme(hydrated.id);
     storageService.applyThemeToDocument(userTheme);
     setTheme(userTheme);
@@ -221,7 +230,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    storageService.setSessionUser(null);
+    authService.setSessionUser(null);
     setCurrentUser(null);
     setShiftState(null);
     setActivities([]);
@@ -240,14 +249,14 @@ export default function App() {
   // --- Actions Employé (Chronomètres, Pauses, Sorties, Corrections) ---
   const handleChangeServiceStatus = (status: ServiceStatus) => {
     if (!currentUser || currentUser.role !== 'employee') return;
-    const updated = storageService.transitionServiceStatus(currentUser.id, status);
+    const updated = employeeWorkflowService.transitionServiceStatus(currentUser.id, status);
     setShiftState(updated);
     setNowMs(clockService.nowMs());
   };
 
   const handleStartTreatment = (projectId?: string): string | null => {
     if (!currentUser || currentUser.role !== 'employee') return null;
-    const res = storageService.startTreatmentSession(currentUser.id, projectId);
+    const res = employeeWorkflowService.startTreatmentSession(currentUser.id, projectId);
     setShiftState(res.shiftState);
     if (!res.error) setLastSavedActivity(null);
     setNowMs(clockService.nowMs());
@@ -256,7 +265,7 @@ export default function App() {
 
   const handleStartPause = (slot: PauseSlot): string | null => {
     if (!currentUser || currentUser.role !== 'employee') return null;
-    const res = storageService.startPauseSession(currentUser.id, slot);
+    const res = employeeWorkflowService.startPauseSession(currentUser.id, slot);
     setShiftState(res.shiftState);
     if (!res.error) setLastSavedActivity(null);
     setNowMs(clockService.nowMs());
@@ -268,7 +277,7 @@ export default function App() {
     authReq?: OutingAuthorizationRequest | null
   ): string | null => {
     if (!currentUser || currentUser.role !== 'employee') return null;
-    const res = storageService.startOutingSession(currentUser.id, reason, authReq);
+    const res = employeeWorkflowService.startOutingSession(currentUser.id, reason, authReq);
     setShiftState(res.shiftState);
     if (!res.error) setLastSavedActivity(null);
     setNowMs(clockService.nowMs());
@@ -290,14 +299,14 @@ export default function App() {
     customResponses?: Record<string, CustomFieldValue>;
   }) => {
     if (!currentUser || currentUser.role !== 'employee') return;
-    const updated = storageService.updateActiveTimerFields(currentUser.id, patch);
+    const updated = employeeWorkflowService.updateActiveTimerFields(currentUser.id, patch);
     setShiftState(updated);
   };
 
   const handleCompleteTimer = (): string[] | null => {
     if (!currentUser || currentUser.role !== 'employee') return null;
     const { shiftState: updatedShift, savedRecord, validationErrors } =
-      storageService.completeTimerSession(currentUser.id, {
+      employeeWorkflowService.completeTimerSession(currentUser.id, {
         fullName: currentUser.fullName,
         teamId: currentUser.teamId,
       });
@@ -306,7 +315,7 @@ export default function App() {
       return validationErrors;
     }
     setActivities(storageService.getActivitiesForUser(currentUser.id));
-    setQualityControls(storageService.getQualityControlsForUser(currentUser).records);
+    setQualityControls(qualityControlService.getForUser(currentUser).records);
     setTreatmentActivities(storageService.getAllTreatmentActivities());
     setEmployees(storageService.getEmployees());
     setLastSavedActivity(savedRecord);
@@ -320,13 +329,13 @@ export default function App() {
     plannedWindow: string;
   }) => {
     if (!currentUser) return;
-    storageService.createOutingRequest({ user: currentUser, ...payload });
-    setOutingRequests(storageService.getOutingRequests());
+    employeeWorkflowService.createOutingRequest({ user: currentUser, ...payload });
+    setOutingRequests(outingService.getRequests());
   };
 
   const handleCreateCorrectionRequest = (activity: ActivityRecord, reason: string) => {
     if (!currentUser) return;
-    const next = storageService.createCorrectionRequest({
+    const next = employeeWorkflowService.createCorrectionRequest({
       activity,
       user: currentUser,
       reason,
@@ -336,36 +345,36 @@ export default function App() {
 
   const handleSyncPending = () => {
     if (!currentUser) return;
-    const synced = storageService.syncPendingActivitiesForUser(currentUser.id);
+    const synced = employeeWorkflowService.syncPendingActivitiesForUser(currentUser.id);
     setActivities(synced);
   };
 
   // --- Actions Gestion / Administration ---
   const handleReviewOutingRequest = (requestId: string, decision: 'approuvee' | 'refusee') => {
     if (!currentUser) return;
-    setOutingRequests(storageService.reviewOutingRequest(requestId, decision, currentUser));
-    setAuditLogs(storageService.getAuditLogs());
+    setOutingRequests(outingService.review(requestId, decision, currentUser));
+    setAuditLogs(auditService.getLogs());
   };
 
   const handleSaveEmployeeSchedule = (schedule: EmployeeScheduleConfig) => {
     if (!currentUser) return;
-    setSchedules(storageService.saveEmployeeSchedule(schedule, currentUser));
+    setSchedules(scheduleService.saveSchedule(schedule, currentUser));
     setEmployees(storageService.getEmployees());
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
   };
 
   const handleSaveAdminConfig = (config: GlobalAdminConfig) => {
     if (!currentUser) return;
     setAdminConfig(storageService.saveAdminConfig(config, currentUser));
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
   };
 
   const handleSaveSupervisorPermissions = (perms: Permission[]) => {
     if (!currentUser) return;
     setSupervisorPermissions(storageService.saveSupervisorPermissions(perms, currentUser));
-    setAuditLogs(storageService.getAuditLogs());
-    if (storageService.canUserManageLeaves(currentUser)) {
-      setLeaves(storageService.getLeavesForManagement(currentUser).leaves);
+    setAuditLogs(auditService.getLogs());
+    if (leaveService.canUserManageLeaves(currentUser)) {
+      setLeaves(leaveService.getLeavesForManagement(currentUser).leaves);
     }
   };
 
@@ -379,11 +388,11 @@ export default function App() {
     if (!currentUser) return { error: 'Session expirée.' };
     const res = await storageService.createManagedUser(input, currentUser);
     setEmployees(res.users);
-    setSchedules(storageService.getSchedules());
+    setSchedules(scheduleService.getSchedules());
     if (!res.error) {
-      setAllProjects(storageService.getProjects());
+      setAllProjects(projectManagementService.getProjects());
     }
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error
       ? { error: res.error }
       : {
@@ -405,9 +414,9 @@ export default function App() {
     }
     const res = await storageService.importEmployeesFromExcel(rows, currentUser);
     setEmployees(res.users);
-    setSchedules(storageService.getSchedules());
-    setAllProjects(storageService.getProjects());
-    setAuditLogs(storageService.getAuditLogs());
+    setSchedules(scheduleService.getSchedules());
+    setAllProjects(projectManagementService.getProjects());
+    setAuditLogs(auditService.getLogs());
     return res;
   };
 
@@ -437,21 +446,21 @@ export default function App() {
     if (!currentUser) return { error: 'Session expirée.' };
     const res = await storageService.updateManagedUser(userId, patch, currentUser, options);
     setEmployees(res.users);
-    setSchedules(storageService.getSchedules());
+    setSchedules(scheduleService.getSchedules());
     if (!res.error) {
-      setAllProjects(storageService.getProjects());
+      setAllProjects(projectManagementService.getProjects());
     }
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     if (!res.error && userId === currentUser.id) {
-      const refreshedSession = storageService.getSessionUser();
+      const refreshedSession = authService.getSessionUser();
       if (refreshedSession) {
         setCurrentUser(refreshedSession);
       }
     }
     if (!res.error) {
       setPlanningRevision((r) => r + 1);
-      if (storageService.canUserManageLeaves(currentUser)) {
-        setLeaves(storageService.getLeavesForManagement(currentUser).leaves);
+      if (leaveService.canUserManageLeaves(currentUser)) {
+        setLeaves(leaveService.getLeavesForManagement(currentUser).leaves);
       }
     }
     return res.error ? { error: res.error } : {};
@@ -465,11 +474,11 @@ export default function App() {
     if (!currentUser) return { error: 'Session expirée.' };
     const res = storageService.setEmployeeAccountStatus(employeeId, status, currentUser, reason);
     setEmployees(res.users);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     if (!res.error) {
       setPlanningRevision((r) => r + 1);
-      if (storageService.canUserManageLeaves(currentUser)) {
-        setLeaves(storageService.getLeavesForManagement(currentUser).leaves);
+      if (leaveService.canUserManageLeaves(currentUser)) {
+        setLeaves(leaveService.getLeavesForManagement(currentUser).leaves);
       }
     }
     return res.error ? { error: res.error } : {};
@@ -478,9 +487,9 @@ export default function App() {
   const handleSaveTeam = (team: Omit<TeamRecord, 'id'> & { id?: string }) => {
     if (!currentUser) return;
     setTeams(storageService.saveTeam(team, currentUser));
-    setAuditLogs(storageService.getAuditLogs());
-    if (storageService.canUserManageLeaves(currentUser)) {
-      setLeaves(storageService.getLeavesForManagement(currentUser).leaves);
+    setAuditLogs(auditService.getLogs());
+    if (leaveService.canUserManageLeaves(currentUser)) {
+      setLeaves(leaveService.getLeavesForManagement(currentUser).leaves);
     }
   };
 
@@ -491,9 +500,9 @@ export default function App() {
   ) => {
     if (!currentUser) return;
     setCorrectionRequests(
-      storageService.reviewCorrectionRequest(requestId, decision, currentUser, note)
+      correctionRequestService.review(requestId, decision, currentUser, note)
     );
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
   };
 
   const handleEvaluateQc = (
@@ -505,17 +514,17 @@ export default function App() {
     }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.evaluateQualityControl(qcId, payload, currentUser);
+    const res = qualityControlService.evaluate(qcId, payload, currentUser);
     setQualityControls(res.records);
     setTreatmentActivities(storageService.getAllTreatmentActivities());
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
   const handleAddCriterion = (label: string) => {
     if (!currentUser) return;
     setQualityCriteria(storageService.addQualityCriterion(label, currentUser));
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
   };
 
   const handleToggleCriterion = (id: string, active: boolean) => {
@@ -525,13 +534,13 @@ export default function App() {
   const handleSaveReferenceTime = (companyId: string, taskId: string, minutes: number) => {
     if (!currentUser) return;
     setReferenceTimes(storageService.saveReferenceTime(companyId, taskId, minutes, currentUser));
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
   };
 
   const handleAddObjective = (obj: Omit<ProductionObjective, 'id'>) => {
     if (!currentUser) return;
     setObjectives(storageService.addObjective(obj, currentUser));
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
   };
 
   const handleDeleteObjective = (id: string) => {
@@ -548,9 +557,9 @@ export default function App() {
     status: LeaveStatus;
   }): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.createLeave(input, currentUser);
+    const res = leaveService.createLeave(input, currentUser);
     setLeaves(res.leaves);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     if (!res.error) setPlanningRevision((r) => r + 1);
     return res.error ? { error: res.error } : {};
   };
@@ -567,18 +576,18 @@ export default function App() {
     }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateLeave(leaveId, patch, currentUser);
+    const res = leaveService.updateLeave(leaveId, patch, currentUser);
     setLeaves(res.leaves);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     if (!res.error) setPlanningRevision((r) => r + 1);
     return res.error ? { error: res.error } : {};
   };
 
   const handleUpdateLeaveStatus = (leaveId: string, status: LeaveStatus): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateLeaveStatus(leaveId, status, currentUser);
+    const res = leaveService.updateLeaveStatus(leaveId, status, currentUser);
     setLeaves(res.leaves);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     if (!res.error) setPlanningRevision((r) => r + 1);
     return res.error ? { error: res.error } : {};
   };
@@ -595,17 +604,17 @@ export default function App() {
     tasks?: string[];
   }): { created?: ProjectRecord; error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.createProject(input, currentUser);
+    const res = projectManagementService.createProject(input, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return { created: res.created, error: res.error };
   };
 
   const handleAddProjectCompany = (projectId: string, name: string): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.addProjectCompany(projectId, name, currentUser);
+    const res = projectManagementService.addProjectCompany(projectId, name, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -615,9 +624,9 @@ export default function App() {
     name: string
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateProjectCompany(projectId, companyId, name, currentUser);
+    const res = projectManagementService.updateProjectCompany(projectId, companyId, name, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -626,17 +635,17 @@ export default function App() {
     companyId: string
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.removeProjectCompany(projectId, companyId, currentUser);
+    const res = projectManagementService.removeProjectCompany(projectId, companyId, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
   const handleAddProjectTask = (projectId: string, name: string): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.addProjectTask(projectId, name, currentUser);
+    const res = projectManagementService.addProjectTask(projectId, name, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -646,17 +655,17 @@ export default function App() {
     name: string
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateProjectTask(projectId, taskId, name, currentUser);
+    const res = projectManagementService.updateProjectTask(projectId, taskId, name, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
   const handleRemoveProjectTask = (projectId: string, taskId: string): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.removeProjectTask(projectId, taskId, currentUser);
+    const res = projectManagementService.removeProjectTask(projectId, taskId, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -665,17 +674,17 @@ export default function App() {
     patch: { name: string; code: string; description: string }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateProjectInfo(projectId, patch, currentUser);
+    const res = projectManagementService.updateProjectInfo(projectId, patch, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
   const handleToggleProjectActive = (projectId: string, active: boolean): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.toggleProjectActive(projectId, active, currentUser);
+    const res = projectManagementService.toggleProjectActive(projectId, active, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -688,9 +697,9 @@ export default function App() {
     }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateProjectAssignments(projectId, payload, currentUser);
+    const res = projectManagementService.updateProjectAssignments(projectId, payload, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -700,14 +709,14 @@ export default function App() {
     assigned: boolean
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.toggleEmployeeAssignmentOnProject(
+    const res = projectManagementService.toggleEmployeeAssignmentOnProject(
       projectId,
       employeeId,
       assigned,
       currentUser
     );
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -717,9 +726,9 @@ export default function App() {
     options: { sourceTemplateId?: string; sourceTemplateName?: string; changeNote?: string }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.publishProjectFormVersion(projectId, fields, options, currentUser);
+    const res = projectManagementService.publishProjectFormVersion(projectId, fields, options, currentUser);
     setAllProjects(res.projects);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -729,9 +738,9 @@ export default function App() {
     fields: ProjectFormField[];
   }): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.createFormTemplate(input, currentUser);
+    const res = projectManagementService.createFormTemplate(input, currentUser);
     setFormTemplates(res.templates);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -740,9 +749,9 @@ export default function App() {
     input: { name: string; description?: string; fields: ProjectFormField[] }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateFormTemplate(templateId, input, currentUser);
+    const res = projectManagementService.updateFormTemplate(templateId, input, currentUser);
     setFormTemplates(res.templates);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     return res.error ? { error: res.error } : {};
   };
 
@@ -753,7 +762,7 @@ export default function App() {
     if (!currentUser) return { error: 'Session expirée.' };
     const res = storageService.setUserPlanningAccess(userId, authorized, currentUser);
     setPlanningAuthorizedUserIds(res.authorizedUserIds);
-    setAuditLogs(storageService.getAuditLogs());
+    setAuditLogs(auditService.getLogs());
     if (!res.error) setPlanningRevision((r) => r + 1);
     return res.error ? { error: res.error } : {};
   };
@@ -764,7 +773,7 @@ export default function App() {
 
   if (!currentUser) {
     const needsInitialSetup =
-      !storageService.isSystemInitialized() || !storageService.hasAnyAdmin();
+      authService.needsInitialSetup();
     return needsInitialSetup ? (
       <InitialAdminSetupScreen onInitialized={loadUserWorkspace} />
     ) : (
@@ -798,12 +807,12 @@ export default function App() {
   const userOutingRequests = outingRequests.filter((r) => r.userId === currentUser.id);
   const userCorrectionRequests = correctionRequests.filter((r) => r.employeeId === currentUser.id);
   const myLeaves =
-    (void planningRevision, void leaves, storageService.getMyLeaves(currentUser.id));
+    (void planningRevision, void leaves, leaveService.getMyLeaves(currentUser.id));
   const userProjects =
     (void allProjects,
     void employees,
     void teams,
-    storageService.getProjectsForUser(currentUser));
+    projectManagementService.getProjectsForUser(currentUser));
 
   return (
     <AppShell
@@ -961,11 +970,11 @@ export default function App() {
               onReviewOutingRequest={handleReviewOutingRequest}
             />
           )}
-          {safeModule === 'mgmt_leaves' && storageService.canUserManageLeaves(currentUser) && (
+          {safeModule === 'mgmt_leaves' && leaveService.canUserManageLeaves(currentUser) && (
             <LeavesManagementView
               user={currentUser}
               employees={employees}
-              manageableEmployees={storageService.getManageableEmployeesForLeaves(currentUser)}
+              manageableEmployees={leaveService.getManageableEmployeesForLeaves(currentUser)}
               leaves={leaves}
               onCreateLeave={handleCreateLeave}
               onUpdateLeave={handleUpdateLeave}
@@ -978,7 +987,7 @@ export default function App() {
               qualityControls={qualityControls}
               qualityCriteria={qualityCriteria}
               companies={companies}
-              projects={storageService.getQualityControlProjectsForUser(currentUser)}
+              projects={qualityControlService.getProjectsForUser(currentUser)}
               employees={employees}
               onEvaluateQc={handleEvaluateQc}
               onAddCriterion={handleAddCriterion}
@@ -1015,6 +1024,7 @@ export default function App() {
           )}
           {safeModule === 'mgmt_settings' && (
             <SettingsAuditView
+              isAdmin={currentUser.role === 'admin'}
               adminConfig={adminConfig}
               supervisorPermissions={supervisorPermissions}
               employees={employees}
