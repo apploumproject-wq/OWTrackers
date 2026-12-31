@@ -164,3 +164,12 @@ The latest migration branch now has separate application boundaries for authenti
 - Added a delegation test and included it in CI.
 
 This is only a read-boundary extraction; audit writes and the rest of management workflows remain to be migrated.
+
+
+## Leave-management application boundary (2026-12-31)
+
+- Added `src/services/leaveService.ts` as an injectable boundary for leave authorization checks, manager-scoped leave reads, employee leave reads, manageable-employee lists, and create/update/status commands.
+- `App.tsx` now delegates all direct leave-related storage calls to this service, including initial hydration, refreshes, management actions and view props.
+- The local adapter remains active, preserving existing validation, supervisor team scope, sorting and audit behavior. This is not a server cutover; server mode must enforce the same scope on the Worker and handle concurrent updates before activation.
+- Added adapter-delegation tests and included them in migration CI.
+
