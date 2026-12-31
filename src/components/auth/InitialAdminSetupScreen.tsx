@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, ShieldCheck, UserPlus } from 'lucide-react';
 import { AppUser } from '../../core/types';
-import { storageService } from '../../services/storageService';
+import { authService } from '../../services/authService';
 import { isValidEmail } from '../../utils/crypto';
 import { BrandLogo } from '../ui/DataPrimitives';
 
@@ -48,7 +48,7 @@ export function InitialAdminSetupScreen({ onInitialized }: InitialAdminSetupScre
 
     setSubmitting(true);
     try {
-      const result = await storageService.initializePrimaryAdmin({
+      const result = await authService.initializePrimaryAdmin({
         username: cleanUsername,
         fullName,
         email,
