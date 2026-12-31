@@ -53,6 +53,7 @@ import { leaveService } from './services/leaveService';
 import { qualityControlService } from './services/qualityControlService';
 import { outingService } from './services/outingService';
 import { projectManagementService } from './services/projectManagementService';
+import { correctionRequestService } from './services/correctionRequestService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -129,7 +130,7 @@ export default function App() {
     return u ? qualityControlService.getForUser(u).records : [];
   });
   const [correctionRequests, setCorrectionRequests] = useState<CorrectionRequest[]>(() =>
-    storageService.getCorrectionRequests()
+    correctionRequestService.getRequests()
   );
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
     auditService.getLogs()
@@ -188,7 +189,7 @@ export default function App() {
     setQualityControls(
       targetUser ? qualityControlService.getForUser(targetUser).records : []
     );
-    setCorrectionRequests(storageService.getCorrectionRequests());
+    setCorrectionRequests(correctionRequestService.getRequests());
     setAuditLogs(auditService.getLogs());
     setPlanningAuthorizedUserIds(storageService.getPlanningAuthorizedUserIds());
     if (targetUser && leaveService.canUserManageLeaves(targetUser)) {
@@ -498,7 +499,7 @@ export default function App() {
   ) => {
     if (!currentUser) return;
     setCorrectionRequests(
-      storageService.reviewCorrectionRequest(requestId, decision, currentUser, note)
+      correctionRequestService.review(requestId, decision, currentUser, note)
     );
     setAuditLogs(auditService.getLogs());
   };
