@@ -130,7 +130,7 @@ No endpoint or application runtime was changed by this audit. No deployment or p
 ## Implemented pure domain extraction (2026-12-31)
 
 - `src/domain/employeeHelpers.ts` now owns matricule candidate generation and employee/project assignment rules; `storageService.ts` reuses the same functions. Server-side matricule uniqueness remains authoritative.
-- `src/domain/planningHelpers.ts` now builds the five-day Planning display model from manual rows and stored day counts. `storageService.getPlanningWeekData()` delegates to it after preserving its existing access check and fallback-date behavior.
+- `src/domain/planningHelpers.ts` now builds the five-day Planning display model from manual rows and stored day counts. `storageService.getPlanningWeekData()` delegates to it after preserving its existing access check and fallback-date behavior. `PlanningView` now calls `planningService` rather than `storageService` directly; the service currently uses an injected local adapter and is ready for a separately tested server adapter.
 - `src/domain/serverSnapshotNormalizer.ts` validates a server collection envelope and copies it into the shared collection-keyed snapshot shape.
 - `createCloudflareDomainReadOnlyRepository()` wraps the Cloudflare read-only source and uses that normalizer. Bootstrap record-version metadata is now exposed and validated against returned record IDs.
-- Tests cover these pure helpers, normalized bootstrap completeness, count consistency, version metadata and the previous local behavior. The app still runs on local storage; no cutover or deployment has occurred.
+- Tests cover these pure helpers, the Planning application-service boundary, normalized bootstrap completeness, count consistency, version metadata and the previous local behavior. The app still runs on local storage; no cutover or deployment has occurred.
