@@ -189,3 +189,11 @@ This is only a read-boundary extraction; audit writes and the rest of management
 - `App.tsx` now uses this boundary for initial state, refreshes, and review actions.
 - Request creation remains in the existing employee workflow service; the local storage adapter and audit trail remain unchanged.
 - Added delegation tests to migration CI. Server cutover still requires equivalent role authorization and audit behavior.
+
+
+## Project-management application boundary (2026-12-31)
+
+- Added `src/services/projectManagementService.ts` for project reads, project creation and editing, company/task associations, employee/team assignments, published project-form versions, and form-template management.
+- `App.tsx` now delegates these project and form operations through the application service instead of calling the local storage service directly.
+- The injected adapter remains the existing local storage implementation, preserving current authorization checks, validation, audit logging and return values. This is an extraction only; no server cutover or data movement occurred.
+- Added adapter-delegation coverage to migration CI. A future server adapter must preserve project visibility and manager authorization, assignment semantics, form version history, concurrency and audit behavior.
