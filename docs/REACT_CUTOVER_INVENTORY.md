@@ -154,3 +154,13 @@ This is an application boundary extraction, not an authentication cutover. The r
 - Added delegation tests and included them in the migration CI workflow.
 
 The latest migration branch now has separate application boundaries for authentication, Planning, employee management derived reads, and employee workflow commands. Other management mutations and the complete application bootstrap remain to be extracted and validated.
+
+
+## Audit-log read boundary (2026-12-31)
+
+- Added `src/services/auditService.ts` with an injectable `getLogs()` read method.
+- All audit-log reads from `App.tsx` now go through this service rather than directly through `storageService.getAuditLogs()`.
+- The local adapter preserves the existing audit record shape. A future server adapter must apply actor/role scoping and map the server audit representation before use.
+- Added a delegation test and included it in CI.
+
+This is only a read-boundary extraction; audit writes and the rest of management workflows remain to be migrated.
