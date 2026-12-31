@@ -77,14 +77,14 @@ The repository already contains a useful read-only migration/reconciliation laye
 - `src/services/readRepository.ts` defines a small generic `ReadRepository<TSnapshot>` contract with an explicit enabled flag.
 - `src/services/localDataSnapshot.ts` implements a read-only local snapshot reader covering 20 business collections, including dynamic per-user shift/activity keys. It validates malformed values as incomplete and can remap source user IDs to target IDs.
 - `src/services/localAccessSnapshot.ts` separately captures supervisor permissions and explicit Planning access, including ID mapping and incomplete-data diagnostics.
-- `src/services/cloudflareReadOnlyRepository.ts` implements the same repository interface for a Cloudflare bootstrap, but its snapshot type is still the raw Cloudflare wire response. It is disabled by default and is not connected to the application workspace.
+- `src/services/cloudflareReadOnlyRepository.ts` retains the raw read-only transport and now also exposes an opt-in normalized Cloudflare domain snapshot. The normalized path validates all 20 expected collections, row counts and record-version references before exposing collection-keyed data. Both paths remain disabled by default and disconnected from the application workspace.
 - `src/services/snapshotComparison.ts`, `accountAccessComparison.ts` and `cloudflareReconciliationService.ts` provide read-only comparison of business records, accounts and access settings. Reconciliation reads remote data with GET requests and does not write either side.
 
 ### Consequence for the next implementation step
 
 There is already a generic *transport-level snapshot reader* contract, but not yet a shared, normalized application repository contract. The local snapshot is a migration/export representation, not the complete live UI state: it intentionally excludes account credentials and some derived/user-scoped views. The Cloudflare bootstrap has a different wire shape and must not be passed directly to existing UI state setters.
 
-Therefore the next safe step is to define and validate a domain bootstrap model (or an explicit adapter into existing domain types), with collection-by-collection required/optional rules and role-scope expectations. Only after that model is covered should the application initialize from an asynchronous repository. Reusing the current migration snapshot as the live application bootstrap would be incorrect.
+An initial transport-to-domain collection normalizer now exists in `src/domain/serverSnapshotNormalizer.ts` and is used by `createCloudflareDomainReadOnlyRepository`. It rejects missing/extra collections, count mismatches and malformed rows. This is deliberately not yet the complete React domain mapper: mapping server account/profile fields into `AppUser`, `ManagedEmployee`, shift/activity models and all derived state remains outstanding. Only after that model is covered should the application initialize from an asynchronous repository. Reusing the current migration snapshot as the live application bootstrap would be incorrect.
 
 ### Additional direct-component findings
 
@@ -125,3 +125,12 @@ A route-level audit of `cloudflare/worker/index.ts` and the client transport con
 6. Add multi-user, role-scope, session expiry, retry/idempotency, conflict and cross-device tests before enabling server mode.
 
 No endpoint or application runtime was changed by this audit. No deployment or production data was touched.
+
+
+## Implemented pure domain extraction (2026-12-31)
+
+- `src/domain/employeeHelpers.ts` now owns matricule candidate generation and employee/project assignment rules; `storageService.ts` reuses the same functions. Server-side matricule uniqueness remains authoritative.
+- `src/domain/planningHelpers.ts` now builds the five-day Planning display model from manual rows and stored day counts. `storageService.getPlanningWeekData()` delegates to it after preserving its existing access check and fallback-date behavior.
+- `src/domain/serverSnapshotNormalizer.ts` validates a server collection envelope and copies it into the shared collection-keyed snapshot shape.
+- `createCloudflareDomainReadOnlyRepository()` wraps the Cloudflare read-only source and uses that normalizer. Bootstrap record-version metadata is now exposed and validated against returned record IDs.
+- Tests cover these pure helpers, normalized bootstrap completeness, count consistency, version metadata and the previous local behavior. The app still runs on local storage; no cutover or deployment has occurred.
