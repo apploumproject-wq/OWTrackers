@@ -50,6 +50,7 @@ import { authService } from './services/authService';
 import { employeeWorkflowService } from './services/employeeWorkflowService';
 import { auditService } from './services/auditService';
 import { leaveService } from './services/leaveService';
+import { qualityControlService } from './services/qualityControlService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -123,7 +124,7 @@ export default function App() {
   );
   const [qualityControls, setQualityControls] = useState<QualityControlRecord[]>(() => {
     const u = authService.getSessionUser();
-    return u ? storageService.getQualityControlsForUser(u).records : [];
+    return u ? qualityControlService.getForUser(u).records : [];
   });
   const [correctionRequests, setCorrectionRequests] = useState<CorrectionRequest[]>(() =>
     storageService.getCorrectionRequests()
@@ -183,7 +184,7 @@ export default function App() {
     setObjectives(storageService.getObjectives());
     setQualityCriteria(storageService.getQualityCriteria());
     setQualityControls(
-      targetUser ? storageService.getQualityControlsForUser(targetUser).records : []
+      targetUser ? qualityControlService.getForUser(targetUser).records : []
     );
     setCorrectionRequests(storageService.getCorrectionRequests());
     setAuditLogs(auditService.getLogs());
@@ -310,7 +311,7 @@ export default function App() {
       return validationErrors;
     }
     setActivities(storageService.getActivitiesForUser(currentUser.id));
-    setQualityControls(storageService.getQualityControlsForUser(currentUser).records);
+    setQualityControls(qualityControlService.getForUser(currentUser).records);
     setTreatmentActivities(storageService.getAllTreatmentActivities());
     setEmployees(storageService.getEmployees());
     setLastSavedActivity(savedRecord);
@@ -509,7 +510,7 @@ export default function App() {
     }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.evaluateQualityControl(qcId, payload, currentUser);
+    const res = qualityControlService.evaluate(qcId, payload, currentUser);
     setQualityControls(res.records);
     setTreatmentActivities(storageService.getAllTreatmentActivities());
     setAuditLogs(auditService.getLogs());
@@ -982,7 +983,7 @@ export default function App() {
               qualityControls={qualityControls}
               qualityCriteria={qualityCriteria}
               companies={companies}
-              projects={storageService.getQualityControlProjectsForUser(currentUser)}
+              projects={qualityControlService.getProjectsForUser(currentUser)}
               employees={employees}
               onEvaluateQc={handleEvaluateQc}
               onAddCriterion={handleAddCriterion}
