@@ -17,6 +17,7 @@ export interface CloudflareBootstrapResponse {
   users: CloudflareAuthUser[];
   data: Record<string, unknown[]>;
   counts: Record<string, number>;
+  versions?: Record<string, Record<string, string>>;
 }
 
 export interface CloudflareDataMutationOperation {
