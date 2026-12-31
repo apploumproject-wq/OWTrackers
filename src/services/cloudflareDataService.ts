@@ -180,9 +180,32 @@ function isBootstrapResponse(value: unknown): value is CloudflareBootstrapRespon
       )) return false;
   const dataKeys = Object.keys(data).sort();
   const countKeys = Object.keys(counts).sort();
-  return dataKeys.length === countKeys.length &&
-    dataKeys.every((key, index) => key === countKeys[index] &&
-      (counts[key] as number) === (data[key] as unknown[]).length);
+  if (dataKeys.length !== countKeys.length ||
+      !dataKeys.every((key, index) => key === countKeys[index] &&
+        (counts[key] as number) === (data[key] as unknown[]).length)) return false;
+
+  if (result.versions !== undefined) {
+    if (!result.versions || typeof result.versions !== "object" || Array.isArray(result.versions)) return false;
+    const versions = result.versions as Record<string, unknown>;
+    const versionKeys = Object.keys(versions).sort();
+    if (versionKeys.length !== dataKeys.length ||
+        !dataKeys.every((key, index) => key === versionKeys[index])) return false;
+    for (const collection of dataKeys) {
+      const collectionVersions = versions[collection];
+      if (!collectionVersions || typeof collectionVersions !== "object" || Array.isArray(collectionVersions)) return false;
+      const rows = data[collection] as unknown[];
+      const ids = new Set(rows.flatMap((row) =>
+        row && typeof row === "object" && typeof (row as Record<string, unknown>).id === "string"
+          ? [(row as Record<string, unknown>).id as string]
+          : []
+      ));
+      const entries = Object.entries(collectionVersions as Record<string, unknown>);
+      if (entries.some(([recordId, updatedAt]) =>
+        !ids.has(recordId) || typeof updatedAt !== "string" || !updatedAt
+      )) return false;
+    }
+  }
+  return true;
 }
 
  
