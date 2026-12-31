@@ -49,6 +49,7 @@ import {
 import { authService } from './services/authService';
 import { employeeWorkflowService } from './services/employeeWorkflowService';
 import { auditService } from './services/auditService';
+import { leaveService } from './services/leaveService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -135,8 +136,8 @@ export default function App() {
   );
   const [leaves, setLeaves] = useState<LeaveRecord[]>(() => {
     const u = authService.getSessionUser();
-    return u && storageService.canUserManageLeaves(u)
-      ? storageService.getLeavesForManagement(u).leaves
+    return u && leaveService.canUserManageLeaves(u)
+      ? leaveService.getLeavesForManagement(u).leaves
       : [];
   });
   const [planningRevision, setPlanningRevision] = useState<number>(0);
@@ -187,8 +188,8 @@ export default function App() {
     setCorrectionRequests(storageService.getCorrectionRequests());
     setAuditLogs(auditService.getLogs());
     setPlanningAuthorizedUserIds(storageService.getPlanningAuthorizedUserIds());
-    if (targetUser && storageService.canUserManageLeaves(targetUser)) {
-      setLeaves(storageService.getLeavesForManagement(targetUser).leaves);
+    if (targetUser && leaveService.canUserManageLeaves(targetUser)) {
+      setLeaves(leaveService.getLeavesForManagement(targetUser).leaves);
     } else {
       setLeaves([]);
     }
@@ -367,8 +368,8 @@ export default function App() {
     if (!currentUser) return;
     setSupervisorPermissions(storageService.saveSupervisorPermissions(perms, currentUser));
     setAuditLogs(auditService.getLogs());
-    if (storageService.canUserManageLeaves(currentUser)) {
-      setLeaves(storageService.getLeavesForManagement(currentUser).leaves);
+    if (leaveService.canUserManageLeaves(currentUser)) {
+      setLeaves(leaveService.getLeavesForManagement(currentUser).leaves);
     }
   };
 
@@ -453,8 +454,8 @@ export default function App() {
     }
     if (!res.error) {
       setPlanningRevision((r) => r + 1);
-      if (storageService.canUserManageLeaves(currentUser)) {
-        setLeaves(storageService.getLeavesForManagement(currentUser).leaves);
+      if (leaveService.canUserManageLeaves(currentUser)) {
+        setLeaves(leaveService.getLeavesForManagement(currentUser).leaves);
       }
     }
     return res.error ? { error: res.error } : {};
@@ -471,8 +472,8 @@ export default function App() {
     setAuditLogs(auditService.getLogs());
     if (!res.error) {
       setPlanningRevision((r) => r + 1);
-      if (storageService.canUserManageLeaves(currentUser)) {
-        setLeaves(storageService.getLeavesForManagement(currentUser).leaves);
+      if (leaveService.canUserManageLeaves(currentUser)) {
+        setLeaves(leaveService.getLeavesForManagement(currentUser).leaves);
       }
     }
     return res.error ? { error: res.error } : {};
@@ -482,8 +483,8 @@ export default function App() {
     if (!currentUser) return;
     setTeams(storageService.saveTeam(team, currentUser));
     setAuditLogs(auditService.getLogs());
-    if (storageService.canUserManageLeaves(currentUser)) {
-      setLeaves(storageService.getLeavesForManagement(currentUser).leaves);
+    if (leaveService.canUserManageLeaves(currentUser)) {
+      setLeaves(leaveService.getLeavesForManagement(currentUser).leaves);
     }
   };
 
@@ -551,7 +552,7 @@ export default function App() {
     status: LeaveStatus;
   }): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.createLeave(input, currentUser);
+    const res = leaveService.createLeave(input, currentUser);
     setLeaves(res.leaves);
     setAuditLogs(auditService.getLogs());
     if (!res.error) setPlanningRevision((r) => r + 1);
@@ -570,7 +571,7 @@ export default function App() {
     }
   ): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateLeave(leaveId, patch, currentUser);
+    const res = leaveService.updateLeave(leaveId, patch, currentUser);
     setLeaves(res.leaves);
     setAuditLogs(auditService.getLogs());
     if (!res.error) setPlanningRevision((r) => r + 1);
@@ -579,7 +580,7 @@ export default function App() {
 
   const handleUpdateLeaveStatus = (leaveId: string, status: LeaveStatus): { error?: string } => {
     if (!currentUser) return { error: 'Session expirée.' };
-    const res = storageService.updateLeaveStatus(leaveId, status, currentUser);
+    const res = leaveService.updateLeaveStatus(leaveId, status, currentUser);
     setLeaves(res.leaves);
     setAuditLogs(auditService.getLogs());
     if (!res.error) setPlanningRevision((r) => r + 1);
@@ -801,7 +802,7 @@ export default function App() {
   const userOutingRequests = outingRequests.filter((r) => r.userId === currentUser.id);
   const userCorrectionRequests = correctionRequests.filter((r) => r.employeeId === currentUser.id);
   const myLeaves =
-    (void planningRevision, void leaves, storageService.getMyLeaves(currentUser.id));
+    (void planningRevision, void leaves, leaveService.getMyLeaves(currentUser.id));
   const userProjects =
     (void allProjects,
     void employees,
@@ -964,11 +965,11 @@ export default function App() {
               onReviewOutingRequest={handleReviewOutingRequest}
             />
           )}
-          {safeModule === 'mgmt_leaves' && storageService.canUserManageLeaves(currentUser) && (
+          {safeModule === 'mgmt_leaves' && leaveService.canUserManageLeaves(currentUser) && (
             <LeavesManagementView
               user={currentUser}
               employees={employees}
-              manageableEmployees={storageService.getManageableEmployeesForLeaves(currentUser)}
+              manageableEmployees={leaveService.getManageableEmployeesForLeaves(currentUser)}
               leaves={leaves}
               onCreateLeave={handleCreateLeave}
               onUpdateLeave={handleUpdateLeave}
