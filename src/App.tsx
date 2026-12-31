@@ -47,6 +47,7 @@ import {
   storageService,
 } from './services/storageService';
 import { authService } from './services/authService';
+import { employeeWorkflowService } from './services/employeeWorkflowService';
 import { InitialAdminSetupScreen } from './components/auth/InitialAdminSetupScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -241,14 +242,14 @@ export default function App() {
   // --- Actions Employé (Chronomètres, Pauses, Sorties, Corrections) ---
   const handleChangeServiceStatus = (status: ServiceStatus) => {
     if (!currentUser || currentUser.role !== 'employee') return;
-    const updated = storageService.transitionServiceStatus(currentUser.id, status);
+    const updated = employeeWorkflowService.transitionServiceStatus(currentUser.id, status);
     setShiftState(updated);
     setNowMs(clockService.nowMs());
   };
 
   const handleStartTreatment = (projectId?: string): string | null => {
     if (!currentUser || currentUser.role !== 'employee') return null;
-    const res = storageService.startTreatmentSession(currentUser.id, projectId);
+    const res = employeeWorkflowService.startTreatmentSession(currentUser.id, projectId);
     setShiftState(res.shiftState);
     if (!res.error) setLastSavedActivity(null);
     setNowMs(clockService.nowMs());
@@ -257,7 +258,7 @@ export default function App() {
 
   const handleStartPause = (slot: PauseSlot): string | null => {
     if (!currentUser || currentUser.role !== 'employee') return null;
-    const res = storageService.startPauseSession(currentUser.id, slot);
+    const res = employeeWorkflowService.startPauseSession(currentUser.id, slot);
     setShiftState(res.shiftState);
     if (!res.error) setLastSavedActivity(null);
     setNowMs(clockService.nowMs());
@@ -269,7 +270,7 @@ export default function App() {
     authReq?: OutingAuthorizationRequest | null
   ): string | null => {
     if (!currentUser || currentUser.role !== 'employee') return null;
-    const res = storageService.startOutingSession(currentUser.id, reason, authReq);
+    const res = employeeWorkflowService.startOutingSession(currentUser.id, reason, authReq);
     setShiftState(res.shiftState);
     if (!res.error) setLastSavedActivity(null);
     setNowMs(clockService.nowMs());
@@ -291,14 +292,14 @@ export default function App() {
     customResponses?: Record<string, CustomFieldValue>;
   }) => {
     if (!currentUser || currentUser.role !== 'employee') return;
-    const updated = storageService.updateActiveTimerFields(currentUser.id, patch);
+    const updated = employeeWorkflowService.updateActiveTimerFields(currentUser.id, patch);
     setShiftState(updated);
   };
 
   const handleCompleteTimer = (): string[] | null => {
     if (!currentUser || currentUser.role !== 'employee') return null;
     const { shiftState: updatedShift, savedRecord, validationErrors } =
-      storageService.completeTimerSession(currentUser.id, {
+      employeeWorkflowService.completeTimerSession(currentUser.id, {
         fullName: currentUser.fullName,
         teamId: currentUser.teamId,
       });
@@ -321,13 +322,13 @@ export default function App() {
     plannedWindow: string;
   }) => {
     if (!currentUser) return;
-    storageService.createOutingRequest({ user: currentUser, ...payload });
+    employeeWorkflowService.createOutingRequest({ user: currentUser, ...payload });
     setOutingRequests(storageService.getOutingRequests());
   };
 
   const handleCreateCorrectionRequest = (activity: ActivityRecord, reason: string) => {
     if (!currentUser) return;
-    const next = storageService.createCorrectionRequest({
+    const next = employeeWorkflowService.createCorrectionRequest({
       activity,
       user: currentUser,
       reason,
@@ -337,7 +338,7 @@ export default function App() {
 
   const handleSyncPending = () => {
     if (!currentUser) return;
-    const synced = storageService.syncPendingActivitiesForUser(currentUser.id);
+    const synced = employeeWorkflowService.syncPendingActivitiesForUser(currentUser.id);
     setActivities(synced);
   };
 
